@@ -24,7 +24,7 @@ const DATOS_ESTATICOS = {
     'Administración Central de Procesamiento Electrónico de Datos Aduaneros',
   usuarioAsignado: 'Luis David Villalobos Ayala',
   estadoAlerta: 'Abierta',
-  fechaAlta: '2026-11-25 12:27:57.000',
+  fechaAlta: '15-11-2026 12:27:57.000',
   justificacionHtml: '<p>ioiugiu</p>',
   instruccionesHtml: '<p>Instrucciones operativas de ejemplo para el seguimiento de la alerta.</p>'
 };
