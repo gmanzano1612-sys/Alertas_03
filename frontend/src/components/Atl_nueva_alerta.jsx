@@ -1,8 +1,9 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Save, CheckCircle2 } from 'lucide-react';
+import { X, Save, CheckCircle2, FileText } from 'lucide-react';
 import { formService } from '../services/formService';
 import EditorDescripcion from './EditorDescripcion';
+import datosTxtInicial from './Datos.txt?raw';
 
 const DEFAULT_FORM = {
   direccion_id: '',
@@ -15,6 +16,28 @@ const DEFAULT_FORM = {
   aduana_id: '',
   punto_tactico_id: '',
   tipo_trafico_id: ''
+};
+
+const STORAGE_KEY_HISTORIAL_BD = 'alerta_sim_bd_filas';
+const ENDPOINT_ESCRITURA_DIRECTA = '/__simular-db-txt';
+
+const esStatBajaTrue = (item) => {
+  const val = item?.Stat_Baja ?? item?.stat_baja;
+  return val === true || String(val).trim().toLowerCase() === 'true';
+};
+
+const obtenerIdTipoRiesgoSubtipo = (item) =>
+  item?.Id_TipoRiesgo ??
+  item?.id_tiporiesgo ??
+  item?.id_tipo_riesgo ??
+  item?.Id_Tipo_Riesgo ??
+  '';
+
+const normalizarLista = (cat) => {
+  if (Array.isArray(cat)) return cat;
+  if (Array.isArray(cat?.results)) return cat.results;
+  if (Array.isArray(cat?.data)) return cat.data;
+  return [];
 };
 
 const normalizarTexto = (texto = '') =>
@@ -32,7 +55,6 @@ const buscarIdEnCatalogo = (lista = [], valorBuscado, camposId = [], camposTexto
   const buscadoStr = String(valorBuscado).trim();
   const buscadoNorm = normalizarTexto(buscadoStr);
 
-  // 1. Coincidencia exacta por ID
   for (const item of lista) {
     for (const campo of camposId) {
       if (item[campo] !== undefined && item[campo] !== null && String(item[campo]).trim() === buscadoStr) {
@@ -41,7 +63,6 @@ const buscarIdEnCatalogo = (lista = [], valorBuscado, camposId = [], camposTexto
     }
   }
 
-  // 2. Coincidencia por descripción / nombre
   for (const item of lista) {
     for (const campo of camposTexto) {
       const val = item[campo];
@@ -75,7 +96,145 @@ const obtenerTextoDeCatalogo = (lista = [], idSeleccionado, camposId = [], campo
   return '';
 };
 
-function Atl_nueva_alerta({ isOpen, onClose, onSaveSuccess, initialData = null }) {
+const resolverNombreUsuario = (usuarioObj) => {
+  if (!usuarioObj) return '';
+  const nombreCompleto = `${usuarioObj.first_name ?? ''} ${usuarioObj.last_name ?? ''}`.trim();
+  if (nombreCompleto) return nombreCompleto;
+  if (usuarioObj.nombre_completo) return String(usuarioObj.nombre_completo).trim();
+  if (usuarioObj.usuario) return String(usuarioObj.usuario).trim();
+  if (usuarioObj.username) return String(usuarioObj.username).trim();
+  return '';
+};
+
+const toIntOrNull = (val) => {
+  if (val === undefined || val === null || String(val).trim() === '') return null;
+  const num = Number(val);
+  return Number.isNaN(num) ? String(val).trim() : num;
+};
+
+// Construye un objeto con estructura de registro de base de datos
+const construirFilaBaseDatos = (datosFinales, isEditMode, initialData) => ({
+  id_alerta: isEditMode ? toIntOrNull(initialData?.id) : null,
+  id_direccion: toIntOrNull(datosFinales.direccion_id),
+  id_area: toIntOrNull(datosFinales.area_id),
+  usuario: datosFinales.usuario || null,
+  id_dependencia_solicitante: toIntOrNull(datosFinales.dependencia_solicitante_id),
+  id_tipo_alerta: toIntOrNull(datosFinales.tipo_alerta_id),
+  id_tipo_riesgo: toIntOrNull(datosFinales.tipo_riesgo_id),
+  id_subtipo_riesgo: toIntOrNull(datosFinales.subtipo_riesgo_id),
+  id_aduana: toIntOrNull(datosFinales.aduana_id),
+  id_punto_tactico: toIntOrNull(datosFinales.punto_tactico_id),
+  id_tipo_trafico: toIntOrNull(datosFinales.tipo_trafico_id),
+  descripcion_html: datosFinales.descripcion || '',
+  stat_baja: true,
+  fecha_registro: new Date().toISOString(),
+  catalogo_referencia: {
+    direccion: datosFinales.direccion || null,
+    area: datosFinales.area || null,
+    dependencia: datosFinales.dependencia || null,
+    tipo_alerta: datosFinales.tipoAlerta || null,
+    tipo_riesgo: datosFinales.tipoRiesgo || null,
+    subtipo_riesgo: datosFinales.subtipoRiesgo || null,
+    aduana: datosFinales.aduana || null,
+    punto_tactico: datosFinales.puntoTactico || null,
+    tipo_trafico: datosFinales.trafico || null
+  }
+});
+
+const formatearRegistroComoTablaBD = (fila, numeroFila) =>
+  [
+    `-- TABLA: public."ALT_Alerta" | FILA #${numeroFila} | FECHA: ${fila.fecha_registro}`,
+    `INSERT INTO public."ALT_Alerta" ("Id_Direccion", "Id_Area", "Usuario", "Id_DependenciaSolicitante", "Id_TipoAlerta", "Id_TipoRiesgo", "Id_SubtipoRiesgo", "Id_Aduana", "Id_PuntoTactico", "Id_TipoTrafico", "Descripcion", "Stat_Baja")`,
+    `VALUES (${fila.id_direccion ?? 'NULL'}, ${fila.id_area ?? 'NULL'}, ${fila.usuario ? `'${String(fila.usuario).replace(/'/g, "''")}'` : 'NULL'}, ${fila.id_dependencia_solicitante ?? 'NULL'}, ${fila.id_tipo_alerta ?? 'NULL'}, ${fila.id_tipo_riesgo ?? 'NULL'}, ${fila.id_subtipo_riesgo ?? 'NULL'}, ${fila.id_aduana ?? 'NULL'}, ${fila.id_punto_tactico ?? 'NULL'}, ${fila.id_tipo_trafico ?? 'NULL'}, ${fila.descripcion_html ? `'${String(fila.descripcion_html).replace(/'/g, "''")}'` : 'NULL'}, ${fila.stat_baja ? 'TRUE' : 'FALSE'});`,
+    `/* ROW_JSON: ${JSON.stringify(fila)} */`,
+    ``
+  ].join('\n');
+
+const escribirEnDatosTxtExistente = async (filaBD) => {
+  let filas = [];
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_HISTORIAL_BD);
+    if (raw) filas = JSON.parse(raw);
+    if (!Array.isArray(filas)) filas = [];
+  } catch {
+    filas = [];
+  }
+
+  filas.push(filaBD);
+  localStorage.setItem(STORAGE_KEY_HISTORIAL_BD, JSON.stringify(filas));
+
+  const bloqueSQL = formatearRegistroComoTablaBD(filaBD, filas.length);
+
+  // Escribe directamente en src/components/Datos.txt vía middleware/endpoint del servidor
+  const resp = await fetch(ENDPOINT_ESCRITURA_DIRECTA, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ contenido: bloqueSQL })
+  });
+
+  if (!resp.ok) {
+    throw new Error(`No se pudo escribir directamente en Datos.txt (${resp.status})`);
+  }
+};
+
+const copiarContenidoAcumuladoAlPortapapeles = async () => {
+  let filas = [];
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_HISTORIAL_BD);
+    if (raw) filas = JSON.parse(raw);
+  } catch {
+    filas = [];
+  }
+
+  const texto = [
+    (datosTxtInicial || '').trim(),
+    ...filas.map((f, idx) => formatearRegistroComoTablaBD(f, idx + 1))
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(texto);
+  }
+};
+
+async function obtenerUsuarioActivo(userData) {
+  if (
+    userData &&
+    (userData.username ||
+      userData.first_name ||
+      userData.last_name ||
+      userData.id_direccion !== undefined ||
+      userData.id_area !== undefined ||
+      userData.id_dependencia !== undefined ||
+      userData.dependencia_id !== undefined)
+  ) {
+    return userData;
+  }
+
+  try {
+    const token = localStorage.getItem('token');
+    if (token) {
+      const response = await fetch('http://localhost:8000/api/usuario/perfil/', {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (response.ok) {
+        return await response.json();
+      }
+    }
+  } catch (e) {
+    // Continúa con valores por defecto si no hay sesión o falla la red
+  }
+
+  return {
+    username: 'Guillermo David Manzano Antonio',
+    id_direccion: 1,
+    id_area: 2,
+    id_dependencia: 20
+  };
+}
+
+function Atl_nueva_alerta({ isOpen, onClose, onSaveSuccess, initialData = null, userData = null }) {
   const isEditMode = Boolean(initialData);
 
   const [catalogos, setCatalogos] = useState({
@@ -92,17 +251,22 @@ function Atl_nueva_alerta({ isOpen, onClose, onSaveSuccess, initialData = null }
 
   const [formData, setFormData] = useState(DEFAULT_FORM);
   const [submitting, setSubmitting] = useState(false);
-  const [successMsg, setSuccessMsg] = useState(false);
+  const [successMsg, setSuccessMsg] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
 
   const editorRef = useRef(null);
   const precargaPuntoPendienteRef = useRef(null);
+  const precargaSubtipoPendienteRef = useRef(null);
 
   useEffect(() => {
     if (!isOpen) return;
+    setErrorMsg('');
+    setSuccessMsg('');
 
     if (!isEditMode) {
       setFormData(DEFAULT_FORM);
       precargaPuntoPendienteRef.current = null;
+      precargaSubtipoPendienteRef.current = null;
       if (editorRef.current?.setHtml) {
         editorRef.current.setHtml('<p>Justificación Alerta</p>');
       } else {
@@ -111,100 +275,220 @@ function Atl_nueva_alerta({ isOpen, onClose, onSaveSuccess, initialData = null }
     } else {
       precargaPuntoPendienteRef.current =
         initialData.punto_tactico_id ?? initialData.puntoTactico ?? null;
+      precargaSubtipoPendienteRef.current =
+        initialData.subtipo_riesgo_id ?? initialData.subtipoRiesgo ?? null;
     }
 
-    async function cargarCatalogosDesdeBD() {
+    async function cargarCatalogosYDatosIniciales() {
       try {
-        const [direccion, areas, dependencias, tipoAlerta, tipoRiesgo, aduanas, tipoTrafico] = await Promise.all([
+        const [
+          direccionesRaw,
+          areasRaw,
+          dependenciasRaw,
+          tipoAlertaRaw,
+          tipoRiesgoRaw,
+          subtipoRiesgoRaw,
+          aduanasRaw,
+          tipoTraficoRaw,
+          usuarioActivo
+        ] = await Promise.all([
           formService.getCatalogo('alt_cat_direccion', 100),
           formService.getCatalogo('alt_cat_area', 100),
           formService.getCatalogo('CAT_Dependencia', 100),
           formService.getCatalogo('CAT_TipoAlerta', 100),
           formService.getCatalogo('CAT_TipoRiesgo', 100),
+          formService.getCatalogo('CAT_SubtipoRiesgo', 100).catch(() => []),
           formService.getCatalogo('CAT_Aduana', 100),
-          formService.getCatalogo('CAT_TipoTrafico', 100)
+          formService.getCatalogo('CAT_TipoTrafico', 100),
+          obtenerUsuarioActivo(userData)
         ]);
+
+        const listaDirecciones = normalizarLista(direccionesRaw).filter(esStatBajaTrue);
+        const listaAreas = normalizarLista(areasRaw).filter(esStatBajaTrue);
+        const listaDependencias = normalizarLista(dependenciasRaw).filter(esStatBajaTrue);
+        const tiposAlertaActivos = normalizarLista(tipoAlertaRaw).filter(esStatBajaTrue);
+        const listaTipoRiesgo = normalizarLista(tipoRiesgoRaw).filter(esStatBajaTrue);
+        const listaSubtipoRiesgo = normalizarLista(subtipoRiesgoRaw).filter(esStatBajaTrue);
+        const listaAduanas = normalizarLista(aduanasRaw).filter(esStatBajaTrue);
+        const listaTipoTrafico = normalizarLista(tipoTraficoRaw).filter(esStatBajaTrue);
 
         setCatalogos((prev) => ({
           ...prev,
-          direcciones: Array.isArray(direccion) ? direccion : [],
-          areas: Array.isArray(areas) ? areas : [],
-          dependencias: Array.isArray(dependencias) ? dependencias : [],
-          tipoAlerta: Array.isArray(tipoAlerta) ? tipoAlerta : [],
-          tipoRiesgo: Array.isArray(tipoRiesgo) ? tipoRiesgo : [],
-          aduanas: Array.isArray(aduanas) ? aduanas : [],
-          tipoTrafico: Array.isArray(tipoTrafico) ? tipoTrafico : []
+          direcciones: listaDirecciones,
+          areas: listaAreas,
+          dependencias: listaDependencias,
+          tipoAlerta: tiposAlertaActivos,
+          tipoRiesgo: listaTipoRiesgo,
+          subtipoRiesgo: listaSubtipoRiesgo,
+          aduanas: listaAduanas,
+          tipoTrafico: listaTipoTrafico
         }));
 
-        if (isEditMode && initialData) {
-          const direccionId = buscarIdEnCatalogo(
-            direccion,
-            initialData.direccion_id ?? initialData.direccion,
-            ['Id_Direccion', 'id_direccion', 'id'],
-            ['Descripcion', 'descripcion', 'nombre']
-          );
+        const nombreUsuarioPrecargado = resolverNombreUsuario(usuarioActivo) || DEFAULT_FORM.usuario;
 
+        if (isEditMode && initialData) {
           const areaId = buscarIdEnCatalogo(
-            areas,
+            listaAreas,
             initialData.area_id ?? initialData.area,
             ['Id_Area', 'id_area', 'id'],
             ['Descripcion', 'descripcion', 'nombre']
           );
 
+          let direccionId = buscarIdEnCatalogo(
+            listaDirecciones,
+            initialData.direccion_id ?? initialData.direccion,
+            ['Id_Direccion', 'id_direccion', 'id'],
+            ['Descripcion', 'descripcion', 'nombre']
+          );
+
+          if (!direccionId && areaId) {
+            const areaObj = listaAreas.find(
+              (a) => String(a.id_area ?? a.Id_Area ?? a.id).trim() === String(areaId).trim()
+            );
+            if (areaObj) {
+              direccionId = buscarIdEnCatalogo(
+                listaDirecciones,
+                areaObj.id_direccion ?? areaObj.Id_Direccion,
+                ['Id_Direccion', 'id_direccion', 'id'],
+                ['Descripcion', 'descripcion', 'nombre']
+              );
+            }
+          }
+
           const depId = buscarIdEnCatalogo(
-            dependencias,
+            listaDependencias,
             initialData.dependencia_solicitante_id ?? initialData.dependencia,
             ['Id_Dependencia', 'id_dependencia', 'id'],
             ['Descripcion', 'descripcion', 'nombre']
           );
 
           const tipoAlertaId = buscarIdEnCatalogo(
-            tipoAlerta,
+            tiposAlertaActivos,
             initialData.tipo_alerta_id ?? initialData.tipoAlerta,
             ['Id_TipoAlerta', 'id_tipo_alerta', 'id'],
             ['Descripcion', 'descripcion', 'nombre']
           );
 
           const tipoRiesgoId = buscarIdEnCatalogo(
-            tipoRiesgo,
+            listaTipoRiesgo,
             initialData.tipo_riesgo_id ?? initialData.tipoRiesgo,
             ['Id_TipoRiesgo', 'id_tiporiesgo', 'id'],
             ['Descripcion', 'descripcion', 'nombre']
           );
 
+          const subtiposDeRiesgoInicial = tipoRiesgoId
+            ? listaSubtipoRiesgo.filter(
+                (s) => String(obtenerIdTipoRiesgoSubtipo(s)).trim() === String(tipoRiesgoId).trim()
+              )
+            : [];
+
+          const subtipoRiesgoId = buscarIdEnCatalogo(
+            subtiposDeRiesgoInicial,
+            initialData.subtipo_riesgo_id ?? initialData.subtipoRiesgo,
+            ['Id_SubtipoRiesgo', 'id_subtipo_riesgo', 'id'],
+            ['Descripcion', 'descripcion', 'nombre']
+          );
+
           const aduanaId = buscarIdEnCatalogo(
-            aduanas,
+            listaAduanas,
             initialData.aduana_id ?? initialData.aduana,
             ['Id_Aduana', 'id_aduana', 'id'],
             ['Descripcion', 'descripcion', 'nombre']
           );
 
           const traficoId = buscarIdEnCatalogo(
-            tipoTrafico,
+            listaTipoTrafico,
             initialData.tipo_trafico_id ?? initialData.trafico,
             ['Id_TipoTrafico', 'id_tipotrafico', 'id'],
             ['Descripcion', 'descripcion', 'nombre']
           );
 
           setFormData({
-            direccion_id: direccionId || String(initialData.direccion_id ?? ''),
+            direccion_id: direccionId,
             area_id: areaId,
-            usuario: initialData.usuarioAsignado ?? initialData.usuario ?? DEFAULT_FORM.usuario,
+            usuario: initialData.usuarioAsignado ?? initialData.usuario ?? nombreUsuarioPrecargado,
             dependencia_solicitante_id: depId,
             tipo_alerta_id: tipoAlertaId,
             tipo_riesgo_id: tipoRiesgoId,
-            subtipo_riesgo_id: String(initialData.subtipo_riesgo_id ?? ''),
+            subtipo_riesgo_id: subtipoRiesgoId,
             aduana_id: aduanaId,
             punto_tactico_id: '',
             tipo_trafico_id: traficoId
           });
         } else {
+          const areaUsuarioId = buscarIdEnCatalogo(
+            listaAreas,
+            usuarioActivo?.id_area ?? usuarioActivo?.area_id ?? 2,
+            ['Id_Area', 'id_area', 'id'],
+            ['Descripcion', 'descripcion', 'nombre']
+          );
+
+          let direccionUsuarioId = buscarIdEnCatalogo(
+            listaDirecciones,
+            usuarioActivo?.id_direccion ?? usuarioActivo?.direccion_id ?? 1,
+            ['Id_Direccion', 'id_direccion', 'id'],
+            ['Descripcion', 'descripcion', 'nombre']
+          );
+
+          if (!direccionUsuarioId && areaUsuarioId) {
+            const areaObj = listaAreas.find(
+              (a) => String(a.id_area ?? a.Id_Area ?? a.id).trim() === String(areaUsuarioId).trim()
+            );
+            if (areaObj) {
+              direccionUsuarioId = buscarIdEnCatalogo(
+                listaDirecciones,
+                areaObj.id_direccion ?? areaObj.Id_Direccion,
+                ['Id_Direccion', 'id_direccion', 'id'],
+                ['Descripcion', 'descripcion', 'nombre']
+              );
+            }
+          }
+
+          const areaPerteneceADireccion = listaAreas.some((a) => {
+            const idA = String(a.id_area ?? a.Id_Area ?? a.id).trim();
+            const idD = String(a.id_direccion ?? a.Id_Direccion ?? '').trim();
+            return idA === String(areaUsuarioId).trim() && idD === String(direccionUsuarioId).trim();
+          });
+
+          const areasDeDir = listaAreas.filter(
+            (a) => String(a.id_direccion ?? a.Id_Direccion ?? '').trim() === String(direccionUsuarioId).trim()
+          );
+
+          const areaFinalId = areaPerteneceADireccion
+            ? areaUsuarioId
+            : String(areasDeDir[0]?.id_area ?? areasDeDir[0]?.Id_Area ?? areasDeDir[0]?.id ?? '');
+
+          const dependenciaUsuarioId = buscarIdEnCatalogo(
+            listaDependencias,
+            usuarioActivo?.id_dependencia ?? usuarioActivo?.dependencia_id ?? 20,
+            ['Id_Dependencia', 'id_dependencia', 'id'],
+            ['Descripcion', 'descripcion', 'nombre']
+          );
+
+          const tipoAlertaPrecargadoId =
+            buscarIdEnCatalogo(
+              tiposAlertaActivos,
+              1,
+              ['Id_TipoAlerta', 'id_tipo_alerta', 'id'],
+              ['Descripcion', 'descripcion', 'nombre']
+            ) ||
+            String(
+              tiposAlertaActivos[0]?.Id_TipoAlerta ??
+                tiposAlertaActivos[0]?.id_tipo_alerta ??
+                tiposAlertaActivos[0]?.id ??
+                ''
+            );
+
           setFormData({
             ...DEFAULT_FORM,
-            direccion_id: String(direccion?.[0]?.Id_Direccion ?? direccion?.[0]?.id_direccion ?? direccion?.[0]?.id ?? ''),
-            area_id: String(areas?.[0]?.Id_Area ?? areas?.[0]?.id_area ?? areas?.[0]?.id ?? ''),
-            tipo_alerta_id: String(tipoAlerta?.[0]?.Id_TipoAlerta ?? tipoAlerta?.[0]?.id_tipo_alerta ?? tipoAlerta?.[0]?.id ?? ''),
-            aduana_id: String(aduanas?.[0]?.Id_Aduana ?? aduanas?.[0]?.id_aduana ?? aduanas?.[0]?.id ?? '')
+            direccion_id: direccionUsuarioId,
+            area_id: areaFinalId,
+            usuario: nombreUsuarioPrecargado,
+            dependencia_solicitante_id: dependenciaUsuarioId,
+            tipo_alerta_id: tipoAlertaPrecargadoId,
+            aduana_id: String(
+              listaAduanas[0]?.Id_Aduana ?? listaAduanas[0]?.id_aduana ?? listaAduanas[0]?.id ?? ''
+            )
           });
         }
       } catch (error) {
@@ -212,10 +496,29 @@ function Atl_nueva_alerta({ isOpen, onClose, onSaveSuccess, initialData = null }
       }
     }
 
-    cargarCatalogosDesdeBD();
-  }, [isOpen, isEditMode, initialData]);
+    cargarCatalogosYDatosIniciales();
+  }, [isOpen, isEditMode, initialData, userData]);
 
-  // Carga puntos tácticos relacionados por id_aduana cuando cambia aduana_id
+  const areasFiltradas = useMemo(() => {
+    if (!formData.direccion_id && formData.direccion_id !== 0) return [];
+    const dirStr = String(formData.direccion_id).trim();
+    return catalogos.areas.filter((item) => {
+      if (!esStatBajaTrue(item)) return false;
+      const idDirArea = item.id_direccion ?? item.Id_Direccion;
+      return String(idDirArea ?? '').trim() === dirStr;
+    });
+  }, [catalogos.areas, formData.direccion_id]);
+
+  const subtiposRiesgoFiltrados = useMemo(() => {
+    if (!formData.tipo_riesgo_id && formData.tipo_riesgo_id !== 0) return [];
+    const riesgoStr = String(formData.tipo_riesgo_id).trim();
+    return catalogos.subtipoRiesgo.filter((item) => {
+      if (!esStatBajaTrue(item)) return false;
+      const idRiesgoItem = obtenerIdTipoRiesgoSubtipo(item);
+      return String(idRiesgoItem ?? '').trim() === riesgoStr;
+    });
+  }, [catalogos.subtipoRiesgo, formData.tipo_riesgo_id]);
+
   useEffect(() => {
     async function cargarPuntosTacticos() {
       if (!formData.aduana_id && formData.aduana_id !== 0) {
@@ -232,13 +535,10 @@ function Atl_nueva_alerta({ isOpen, onClose, onSaveSuccess, initialData = null }
           50
         );
 
-        const filtrados = registros.filter((item) => {
+        const filtrados = normalizarLista(registros).filter((item) => {
           const idAduanaItem = item.id_aduana ?? item.Id_Aduana;
-          const statBaja = item.stat_baja ?? item.Stat_Baja;
           const coincideAduana = String(idAduanaItem).trim() === String(formData.aduana_id).trim();
-          const estaActivo =
-            statBaja === undefined || statBaja === null || String(statBaja).toLowerCase() === 'false';
-          return coincideAduana && estaActivo;
+          return coincideAduana && esStatBajaTrue(item);
         });
 
         setCatalogos((prev) => ({ ...prev, puntosTacticos: filtrados }));
@@ -271,12 +571,32 @@ function Atl_nueva_alerta({ isOpen, onClose, onSaveSuccess, initialData = null }
 
   const handleChange = (e) => {
     const { name, value } = e.target;
+
+    if (name === 'direccion_id') {
+      setFormData((prev) => ({
+        ...prev,
+        direccion_id: value,
+        area_id: ''
+      }));
+      return;
+    }
+
+    if (name === 'tipo_riesgo_id') {
+      setFormData((prev) => ({
+        ...prev,
+        tipo_riesgo_id: value,
+        subtipo_riesgo_id: ''
+      }));
+      return;
+    }
+
     setFormData((prev) => ({ ...prev, [name]: value }));
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setSubmitting(true);
+    setErrorMsg('');
 
     try {
       const descripcionHtml = isEditMode
@@ -294,29 +614,29 @@ function Atl_nueva_alerta({ isOpen, onClose, onSaveSuccess, initialData = null }
         dependencia: obtenerTextoDeCatalogo(catalogos.dependencias, formData.dependencia_solicitante_id, ['Id_Dependencia', 'id_dependencia', 'id'], ['Descripcion', 'descripcion', 'nombre']),
         tipoAlerta: obtenerTextoDeCatalogo(catalogos.tipoAlerta, formData.tipo_alerta_id, ['Id_TipoAlerta', 'id_tipo_alerta', 'id'], ['Descripcion', 'descripcion', 'nombre']),
         tipoRiesgo: obtenerTextoDeCatalogo(catalogos.tipoRiesgo, formData.tipo_riesgo_id, ['Id_TipoRiesgo', 'id_tiporiesgo', 'id'], ['Descripcion', 'descripcion', 'nombre']),
+        subtipoRiesgo: obtenerTextoDeCatalogo(catalogos.subtipoRiesgo, formData.subtipo_riesgo_id, ['Id_SubtipoRiesgo', 'id_subtipo_riesgo', 'id'], ['Descripcion', 'descripcion', 'nombre']),
         aduana: obtenerTextoDeCatalogo(catalogos.aduanas, formData.aduana_id, ['Id_Aduana', 'id_aduana', 'id'], ['Descripcion', 'descripcion', 'nombre']),
         puntoTactico: obtenerTextoDeCatalogo(catalogos.puntosTacticos, formData.punto_tactico_id, ['id_puntotactico', 'Id_PuntoTactico', 'id'], ['descripcion', 'Descripcion', 'nombre']),
         trafico: obtenerTextoDeCatalogo(catalogos.tipoTrafico, formData.tipo_trafico_id, ['Id_TipoTrafico', 'id_tipotrafico', 'id'], ['Descripcion', 'descripcion', 'nombre'])
       };
 
-      if (isEditMode && typeof formService.actualizarAlerta === 'function') {
-        await formService.actualizarAlerta(initialData.id, datosFinales);
-      } else if (!isEditMode && typeof formService.guardarAlerta === 'function') {
-        await formService.guardarAlerta(datosFinales);
-      }
+      const filaBD = construirFilaBaseDatos(datosFinales, isEditMode, initialData);
+      await escribirEnDatosTxtExistente(filaBD);
 
       setSubmitting(false);
-      setSuccessMsg(true);
+      setSuccessMsg('¡Registro agregado directamente a src/components/Datos.txt con estructura de BD!');
 
       setTimeout(() => {
-        setSuccessMsg(false);
-        if (onSaveSuccess) onSaveSuccess(datosFinales);
+        setSuccessMsg('');
+        if (onSaveSuccess) onSaveSuccess(filaBD);
         onClose();
       }, 700);
     } catch (error) {
-      console.error('Error al guardar la alerta:', error);
+      console.error('Error al escribir en src/components/Datos.txt:', error);
       setSubmitting(false);
-      alert('Hubo un error al guardar la alerta.');
+      setErrorMsg(
+        'No se pudo escribir directo en src/components/Datos.txt. Agrega el middleware en vite.config.js para escritura directa en disco.'
+      );
     }
   };
 
@@ -329,14 +649,13 @@ function Atl_nueva_alerta({ isOpen, onClose, onSaveSuccess, initialData = null }
       aria-modal="true"
     >
       <div className="bg-white rounded-2xl shadow-2xl border border-gray-200/80 w-full max-w-5xl min-w-0 overflow-hidden flex flex-col max-h-[92vh] my-auto">
-        {/* ENCABEZADO */}
         <div className="relative bg-[#691C32] text-white px-6 py-4 flex justify-between items-center shadow-md shrink-0">
           <div className="absolute top-0 left-0 right-0 h-1.5 bg-[#4E232E]"></div>
           <div className="flex items-center gap-3 pt-1 min-w-0">
             <h2 className="text-sm font-bold tracking-wide text-white uppercase truncate">
               {isEditMode
                 ? `Editar Datos Generales de la Alerta #${initialData.id}`
-                : 'Nueva Alerta - Datos Generales'}
+                : 'Nueva Alerta - Datos Generales (Simulación BD Datos.txt)'}
             </h2>
           </div>
           <button
@@ -348,22 +667,21 @@ function Atl_nueva_alerta({ isOpen, onClose, onSaveSuccess, initialData = null }
           </button>
         </div>
 
-        {/* CONTENIDO DEL FORMULARIO */}
         <form onSubmit={handleSubmit} className="p-6 space-y-5 overflow-y-auto flex-1 bg-gray-50/40 min-w-0">
           {successMsg && (
             <div className="p-3 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-medium flex items-center gap-2">
               <CheckCircle2 size={16} />
-              <span>
-                {isEditMode
-                  ? '¡Cambios guardados correctamente!'
-                  : '¡Alerta registrada correctamente en la base de datos!'}
-              </span>
+              <span>{successMsg}</span>
             </div>
           )}
 
-          {/* CAMPOS ORDENADOS */}
+          {errorMsg && (
+            <div className="p-3 bg-amber-50 text-amber-900 border border-amber-200 rounded-xl text-xs font-medium">
+              {errorMsg}
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 min-w-0">
-            {/* 1. Dirección */}
             <div className="space-y-1 min-w-0">
               <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
                 Dirección
@@ -387,7 +705,6 @@ function Atl_nueva_alerta({ isOpen, onClose, onSaveSuccess, initialData = null }
               </select>
             </div>
 
-            {/* 2. Área */}
             <div className="space-y-1 min-w-0">
               <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
                 Área
@@ -396,10 +713,15 @@ function Atl_nueva_alerta({ isOpen, onClose, onSaveSuccess, initialData = null }
                 name="area_id"
                 value={formData.area_id}
                 onChange={handleChange}
-                className="w-full min-w-0 px-3.5 py-2.5 bg-white border border-gray-200 rounded-xl text-xs text-gray-700 focus:outline-none focus:border-[#691C32] transition cursor-pointer"
+                disabled={!formData.direccion_id}
+                className="w-full min-w-0 px-3.5 py-2.5 bg-white border border-gray-200 rounded-xl text-xs text-gray-700 focus:outline-none focus:border-[#691C32] transition cursor-pointer disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed"
               >
-                <option value="">Selecciona un Área</option>
-                {catalogos.areas.map((item, idx) => {
+                <option value="">
+                  {formData.direccion_id
+                    ? 'Selecciona un Área'
+                    : 'Selecciona primero una Dirección'}
+                </option>
+                {areasFiltradas.map((item, idx) => {
                   const idArea = item.Id_Area ?? item.id_area ?? item.id;
                   const desc = item.Descripcion ?? item.descripcion ?? item.nombre;
                   return (
@@ -411,7 +733,6 @@ function Atl_nueva_alerta({ isOpen, onClose, onSaveSuccess, initialData = null }
               </select>
             </div>
 
-            {/* 3. Usuario */}
             <div className="space-y-1 min-w-0">
               <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
                 Usuario
@@ -425,7 +746,6 @@ function Atl_nueva_alerta({ isOpen, onClose, onSaveSuccess, initialData = null }
               />
             </div>
 
-            {/* 4. Dependencia Solicitante */}
             <div className="space-y-1 min-w-0">
               <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
                 Dependencia Solicitante
@@ -449,7 +769,6 @@ function Atl_nueva_alerta({ isOpen, onClose, onSaveSuccess, initialData = null }
               </select>
             </div>
 
-            {/* 5. Tipo de Alerta */}
             <div className="space-y-1 min-w-0">
               <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
                 Tipo de Alerta
@@ -473,7 +792,6 @@ function Atl_nueva_alerta({ isOpen, onClose, onSaveSuccess, initialData = null }
               </select>
             </div>
 
-            {/* 6. Tipo de Riesgo */}
             <div className="space-y-1 min-w-0">
               <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
                 Tipo de Riesgo
@@ -497,7 +815,6 @@ function Atl_nueva_alerta({ isOpen, onClose, onSaveSuccess, initialData = null }
               </select>
             </div>
 
-            {/* 7. Subtipo de Riesgo */}
             <div className="space-y-1 min-w-0">
               <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
                 Subtipo de Riesgo
@@ -506,10 +823,15 @@ function Atl_nueva_alerta({ isOpen, onClose, onSaveSuccess, initialData = null }
                 name="subtipo_riesgo_id"
                 value={formData.subtipo_riesgo_id}
                 onChange={handleChange}
-                className="w-full min-w-0 px-3.5 py-2.5 bg-white border border-gray-200 rounded-xl text-xs text-gray-700 focus:outline-none focus:border-[#691C32] transition cursor-pointer"
+                disabled={!formData.tipo_riesgo_id}
+                className="w-full min-w-0 px-3.5 py-2.5 bg-white border border-gray-200 rounded-xl text-xs text-gray-700 focus:outline-none focus:border-[#691C32] transition cursor-pointer disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed"
               >
-                <option value="">Selecciona un Subtipo de Riesgo</option>
-                {catalogos.subtipoRiesgo.map((item, idx) => {
+                <option value="">
+                  {formData.tipo_riesgo_id
+                    ? 'Selecciona un Subtipo de Riesgo'
+                    : 'Selecciona primero un Tipo de Riesgo'}
+                </option>
+                {subtiposRiesgoFiltrados.map((item, idx) => {
                   const idSubRiesgo = item.Id_SubtipoRiesgo ?? item.id_subtipo_riesgo ?? item.id;
                   const desc = item.Descripcion ?? item.descripcion ?? item.nombre;
                   return (
@@ -521,7 +843,6 @@ function Atl_nueva_alerta({ isOpen, onClose, onSaveSuccess, initialData = null }
               </select>
             </div>
 
-            {/* 8. Aduana */}
             <div className="space-y-1 min-w-0">
               <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
                 Aduana
@@ -533,30 +854,20 @@ function Atl_nueva_alerta({ isOpen, onClose, onSaveSuccess, initialData = null }
                 className="w-full min-w-0 px-3.5 py-2.5 bg-white border border-gray-200 rounded-xl text-xs text-gray-700 focus:outline-none focus:border-[#691C32] transition cursor-pointer"
               >
                 <option value="">Selecciona una Aduana</option>
-                {catalogos.aduanas
-                  .filter((item) => {
-                    const statBaja = item.Stat_Baja ?? item.stat_baja;
-                    return (
-                      statBaja === undefined ||
-                      statBaja === null ||
-                      String(statBaja).toLowerCase() === 'false'
-                    );
-                  })
-                  .map((item, idx) => {
-                    const idAduana = item.Id_Aduana ?? item.id_aduana ?? item.id;
-                    const descripcion = item.Descripcion ?? item.descripcion ?? item.nombre;
-                    return (
-                      <option key={idAduana ?? idx} value={idAduana}>
-                        {idAduana !== undefined && idAduana !== null
-                          ? `${idAduana} - ${descripcion}`
-                          : descripcion}
-                      </option>
-                    );
-                  })}
+                {catalogos.aduanas.map((item, idx) => {
+                  const idAduana = item.Id_Aduana ?? item.id_aduana ?? item.id;
+                  const descripcion = item.Descripcion ?? item.descripcion ?? item.nombre;
+                  return (
+                    <option key={idAduana ?? idx} value={idAduana}>
+                      {idAduana !== undefined && idAduana !== null
+                        ? `${idAduana} - ${descripcion}`
+                        : descripcion}
+                    </option>
+                  );
+                })}
               </select>
             </div>
 
-            {/* 9. Punto Táctico */}
             {tienePuntosTacticos && (
               <div className="space-y-1 min-w-0">
                 <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
@@ -582,7 +893,6 @@ function Atl_nueva_alerta({ isOpen, onClose, onSaveSuccess, initialData = null }
               </div>
             )}
 
-            {/* 10. Tipo de Tráfico */}
             <div className="space-y-1 min-w-0">
               <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block">
                 Tipo de Tráfico
@@ -607,36 +917,39 @@ function Atl_nueva_alerta({ isOpen, onClose, onSaveSuccess, initialData = null }
             </div>
           </div>
 
-          {/* EDITOR DE TEXTO ENRIQUECIDO (Solo visible en Alta de Nueva Alerta) 
           {!isEditMode && (
             <div className="min-w-0">
               <EditorDescripcion ref={editorRef} />
             </div>
-          )}*/}
+          )}
 
-          
-          {/* PIE DEL MODAL */}
-          <div className="pt-4 border-t border-gray-200/80 flex items-center justify-between gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={onClose}
-              className="bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold text-xs px-5 py-2.5 rounded-xl transition cursor-pointer"
-            >
-              Cancelar
-            </button>
+          <div className="pt-4 border-t border-gray-200/80 flex flex-wrap items-center justify-between gap-3 shrink-0">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold text-xs px-5 py-2.5 rounded-xl transition cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={copiarContenidoAcumuladoAlPortapapeles}
+                className="bg-white hover:bg-gray-100 text-gray-700 border border-gray-200 font-semibold text-xs px-4 py-2.5 rounded-xl transition cursor-pointer flex items-center gap-1.5"
+                title="Copiar estructura BD acumulada"
+              >
+                <FileText size={14} />
+                <span>Copiar estructura BD</span>
+              </button>
+            </div>
+
             <button
               type="submit"
               disabled={submitting}
               className="bg-[#691C32] hover:bg-[#521527] text-white font-bold text-xs px-6 py-2.5 rounded-xl transition cursor-pointer flex items-center gap-2 shadow-md"
             >
               <Save size={15} />
-              <span>
-                {submitting
-                  ? 'Guardando...'
-                  : isEditMode
-                    ? 'Actualizar Alerta'
-                    : 'Guardar Alerta'}
-              </span>
+              <span>{submitting ? 'Guardando...' : 'Guardar en Datos.txt'}</span>
             </button>
           </div>
         </form>

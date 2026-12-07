@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   Pencil,
   Save,
@@ -13,9 +13,14 @@ import {
 import EditorDescripcion from './EditorDescripcion';
 import Atl_nueva_alerta from './Atl_nueva_alerta';
 
+const STORAGE_KEY_HISTORIAL_BD = 'alerta_sim_bd_filas';
+const STORAGE_KEY_ALERTA_ACTUAL = 'alerta_detalle_seleccionada';
+
 const DATOS_ESTATICOS = {
   id: '54376',
-  tipoAlerta: 'RNI',
+  direccion_id: '2',
+  area_id: '5',
+  tipoAlerta: 'DGPEDA',
   tipoRiesgo: 'Seguridad Nacional',
   trafico: 'Terrestre',
   aduana: 'MAZATLÁN, SINALOA',
@@ -24,14 +29,186 @@ const DATOS_ESTATICOS = {
     'Administración Central de Procesamiento Electrónico de Datos Aduaneros',
   usuarioAsignado: 'Luis David Villalobos Ayala',
   estadoAlerta: 'Abierta',
+  subtipo_riesgo_id: '3',
   fechaAlta: '15-11-2026 12:27:57.000',
   justificacionHtml: '<p>ioiugiu</p>',
-  instruccionesHtml: '<p>Instrucciones operativas de ejemplo para el seguimiento de la alerta.</p>'
+  instruccionesHtml:
+    '<p>Instrucciones operativas de ejemplo para el seguimiento de la alerta.</p>'
 };
 
-function Alt_Detalle_alerta() {
-  const [datos, setDatos] = useState(DATOS_ESTATICOS);
-  const [activeTab, setActiveTab] = useState('justificacion'); // 'justificacion' | 'instrucciones'
+const obtenerParametroIdUrl = () => {
+  if (typeof window === 'undefined') return null;
+
+  const searchParams = new URLSearchParams(window.location.search);
+  const idSearch = searchParams.get('alertaId') || searchParams.get('id');
+  if (idSearch) return idSearch;
+
+  const hash = window.location.hash || '';
+  const idxQuery = hash.indexOf('?');
+  if (idxQuery !== -1) {
+    const hashParams = new URLSearchParams(hash.slice(idxQuery + 1));
+    return hashParams.get('alertaId') || hashParams.get('id');
+  }
+
+  return null;
+};
+
+const buscarAlertaPorIdEnStorage = (idBuscado) => {
+  if (!idBuscado || typeof window === 'undefined') return null;
+  const target = String(idBuscado).trim();
+
+  try {
+    const actualRaw = localStorage.getItem(STORAGE_KEY_ALERTA_ACTUAL);
+    if (actualRaw) {
+      const actual = JSON.parse(actualRaw);
+      const idActual = String(actual?.id ?? actual?.id_alerta ?? actual?.num ?? '').trim();
+      if (idActual === target) return actual;
+    }
+  } catch {
+    // Ignora error de lectura
+  }
+
+  try {
+    const listaRaw = localStorage.getItem(STORAGE_KEY_HISTORIAL_BD);
+    if (listaRaw) {
+      const lista = JSON.parse(listaRaw);
+      if (Array.isArray(lista)) {
+        const encontrada = lista.find((item, index) => {
+          const candId = String(item?.id ?? item?.id_alerta ?? index + 1).trim();
+          const candNum = String(item?.num ?? '').trim();
+          return candId === target || candNum === target;
+        });
+        if (encontrada) return encontrada;
+      }
+    }
+  } catch {
+    // Ignora error de lectura
+  }
+
+  return null;
+};
+
+const construirEstadoDetalle = (fuente) => {
+  if (!fuente || typeof fuente !== 'object') {
+    return { ...DATOS_ESTATICOS };
+  }
+
+  const ref = fuente.catalogo_referencia || {};
+  const idValor = fuente.id ?? fuente.id_alerta ?? fuente.num ?? DATOS_ESTATICOS.id;
+  const fechaRaw =
+    fuente.fechaAlta ?? fuente.fecAlta ?? fuente.fecha_registro ?? DATOS_ESTATICOS.fechaAlta;
+  const fechaFormateada =
+    typeof fechaRaw === 'string' && fechaRaw.includes('T')
+      ? fechaRaw.slice(0, 16).replace('T', ' ')
+      : fechaRaw;
+
+  return {
+    ...DATOS_ESTATICOS,
+    ...fuente,
+    id: String(idValor),
+    direccion_id: String(
+      fuente.direccion_id ?? fuente.id_direccion ?? DATOS_ESTATICOS.direccion_id ?? ''
+    ),
+    area_id: String(
+      fuente.area_id ?? fuente.id_area ?? DATOS_ESTATICOS.area_id ?? ''
+    ),
+    dependencia_solicitante_id: String(
+      fuente.dependencia_solicitante_id ??
+        fuente.id_dependencia_solicitante ??
+        fuente.dependencia_id ??
+        ''
+    ),
+    tipo_alerta_id: String(
+      fuente.tipo_alerta_id ?? fuente.id_tipo_alerta ?? ''
+    ),
+    tipo_riesgo_id: String(
+      fuente.tipo_riesgo_id ?? fuente.id_tipo_riesgo ?? ''
+    ),
+    subtipo_riesgo_id: String(
+      fuente.subtipo_riesgo_id ??
+        fuente.id_subtipo_riesgo ??
+        DATOS_ESTATICOS.subtipo_riesgo_id ??
+        ''
+    ),
+    aduana_id: String(
+      fuente.aduana_id ?? fuente.id_aduana ?? ''
+    ),
+    punto_tactico_id: String(
+      fuente.punto_tactico_id ?? fuente.id_punto_tactico ?? ''
+    ),
+    tipo_trafico_id: String(
+      fuente.tipo_trafico_id ?? fuente.id_tipo_trafico ?? ''
+    ),
+    tipoAlerta: ref.tipo_alerta ?? fuente.tipoAlerta ?? DATOS_ESTATICOS.tipoAlerta,
+    tipoRiesgo:
+      ref.tipo_riesgo ??
+      fuente.tipoRiesgo ??
+      fuente.riesgo ??
+      DATOS_ESTATICOS.tipoRiesgo,
+    trafico:
+      ref.tipo_trafico ??
+      fuente.trafico ??
+      DATOS_ESTATICOS.trafico,
+    aduana: ref.aduana ?? fuente.aduana ?? DATOS_ESTATICOS.aduana,
+    puntoTactico:
+      ref.punto_tactico ??
+      fuente.puntoTactico ??
+      DATOS_ESTATICOS.puntoTactico,
+    dependencia:
+      ref.dependencia ??
+      fuente.dependencia ??
+      DATOS_ESTATICOS.dependencia,
+    usuarioAsignado:
+      fuente.usuarioAsignado ??
+      fuente.usuario ??
+      DATOS_ESTATICOS.usuarioAsignado,
+    estadoAlerta:
+      fuente.estadoAlerta ??
+      fuente.estado ??
+      DATOS_ESTATICOS.estadoAlerta,
+    fechaAlta: fechaFormateada,
+    justificacionHtml:
+      fuente.justificacionHtml ??
+      fuente.descripcion_html ??
+      fuente.descripcion ??
+      DATOS_ESTATICOS.justificacionHtml,
+    instruccionesHtml:
+      fuente.instruccionesHtml ?? DATOS_ESTATICOS.instruccionesHtml
+  };
+};
+
+const resolverFuenteAlerta = (alertaProp, initialDataProp) => {
+  if (alertaProp && typeof alertaProp === 'object') return alertaProp;
+  if (initialDataProp && typeof initialDataProp === 'object') return initialDataProp;
+
+  const idUrl = obtenerParametroIdUrl();
+  if (idUrl) {
+    const encontrada = buscarAlertaPorIdEnStorage(idUrl);
+    if (encontrada) return encontrada;
+  }
+
+  if (typeof window !== 'undefined') {
+    try {
+      const actualRaw = localStorage.getItem(STORAGE_KEY_ALERTA_ACTUAL);
+      if (actualRaw) return JSON.parse(actualRaw);
+    } catch {
+      // Ignora error de lectura
+    }
+  }
+
+  return null;
+};
+
+function Alt_Detalle_alerta({
+  alerta = null,
+  initialData = null,
+  userData = null,
+  onSaveSuccess = null
+}) {
+  const [datos, setDatos] = useState(() =>
+    construirEstadoDetalle(resolverFuenteAlerta(alerta, initialData))
+  );
+  const [activeTab, setActiveTab] = useState('justificacion');
   const [editandoJustificacion, setEditandoJustificacion] = useState(false);
   const [editandoInstrucciones, setEditandoInstrucciones] = useState(false);
   const [modalEdicionAbierto, setModalEdicionAbierto] = useState(false);
@@ -39,49 +216,104 @@ function Alt_Detalle_alerta() {
   const justificacionRef = useRef(null);
   const instruccionesRef = useRef(null);
 
+  useEffect(() => {
+    const cargar = () => {
+      setDatos(construirEstadoDetalle(resolverFuenteAlerta(alerta, initialData)));
+      setEditandoJustificacion(false);
+      setEditandoInstrucciones(false);
+    };
+
+    cargar();
+    window.addEventListener('storage', cargar);
+    window.addEventListener('hashchange', cargar);
+    return () => {
+      window.removeEventListener('storage', cargar);
+      window.removeEventListener('hashchange', cargar);
+    };
+  }, [alerta, initialData]);
+
+  const notificarCambio = (actualizado) => {
+    try {
+      localStorage.setItem(STORAGE_KEY_ALERTA_ACTUAL, JSON.stringify(actualizado));
+    } catch {
+      // Ignora error de escritura
+    }
+    if (typeof onSaveSuccess === 'function') {
+      onSaveSuccess(actualizado);
+    }
+  };
+
   const guardarJustificacionLocal = () => {
     const html = justificacionRef.current
       ? justificacionRef.current.getHtml()
       : datos.justificacionHtml;
-    setDatos((prev) => ({ ...prev, justificacionHtml: html }));
+    const actualizado = {
+      ...datos,
+      justificacionHtml: html,
+      descripcion_html: html,
+      descripcion: html
+    };
+    setDatos(actualizado);
     setEditandoJustificacion(false);
+    notificarCambio(actualizado);
   };
 
   const guardarInstruccionesLocal = () => {
     const html = instruccionesRef.current
       ? instruccionesRef.current.getHtml()
       : datos.instruccionesHtml;
-    setDatos((prev) => ({ ...prev, instruccionesHtml: html }));
+    const actualizado = { ...datos, instruccionesHtml: html };
+    setDatos(actualizado);
     setEditandoInstrucciones(false);
+    notificarCambio(actualizado);
   };
 
-  // Actualiza los datos mostrados en el detalle cuando se guarda desde Atl_nueva_alerta
   const handleActualizarDesdeModal = (datosGuardados) => {
     if (!datosGuardados) return;
 
-    setDatos((prev) => ({
-      ...prev,
-      usuarioAsignado: datosGuardados.usuario ?? prev.usuarioAsignado,
-      justificacionHtml: datosGuardados.descripcion ?? prev.justificacionHtml,
-      ...(datosGuardados.tipoAlerta && { tipoAlerta: datosGuardados.tipoAlerta }),
-      ...(datosGuardados.tipoRiesgo && { tipoRiesgo: datosGuardados.tipoRiesgo }),
-      ...(datosGuardados.trafico && { trafico: datosGuardados.trafico }),
-      ...(datosGuardados.aduana && { aduana: datosGuardados.aduana }),
-      ...(datosGuardados.puntoTactico !== undefined && { puntoTactico: datosGuardados.puntoTactico }),
-      ...(datosGuardados.dependencia && { dependencia: datosGuardados.dependencia })
-    }));
+    const refGuardado = datosGuardados.catalogo_referencia || {};
+    const htmlDescripcion =
+      datosGuardados.descripcion ??
+      datosGuardados.descripcion_html ??
+      datos.justificacionHtml;
+
+    const actualizado = {
+      ...datos,
+      ...datosGuardados,
+      usuarioAsignado:
+        datosGuardados.usuario ??
+        datosGuardados.usuarioAsignado ??
+        datos.usuarioAsignado,
+      justificacionHtml: htmlDescripcion,
+      tipoAlerta:
+        refGuardado.tipo_alerta ?? datosGuardados.tipoAlerta ?? datos.tipoAlerta,
+      tipoRiesgo:
+        refGuardado.tipo_riesgo ?? datosGuardados.tipoRiesgo ?? datos.tipoRiesgo,
+      trafico:
+        refGuardado.tipo_trafico ?? datosGuardados.trafico ?? datos.trafico,
+      aduana: refGuardado.aduana ?? datosGuardados.aduana ?? datos.aduana,
+      puntoTactico:
+        refGuardado.punto_tactico ??
+        datosGuardados.puntoTactico ??
+        datos.puntoTactico,
+      dependencia:
+        refGuardado.dependencia ?? datosGuardados.dependencia ?? datos.dependencia
+    };
+
+    setDatos(actualizado);
+    notificarCambio(actualizado);
   };
 
   return (
-    <div className="w-full space-y-6 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:p-6 text-slate-900 shadow-xs">
-      {/* CABECERA PRINCIPAL ESTILO SHADCN */}
+    <div className="w-full max-w-7xl mx-auto space-y-6 rounded-2xl border border-slate-200/90 bg-white/95 p-5 sm:p-7 text-slate-900 shadow-xs">
+      {/* CABECERA PRINCIPAL */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-slate-200 pb-4">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2.5">
             <span className="inline-flex items-center rounded-md bg-[#691C32] px-2.5 py-1 text-xs font-semibold tracking-wide text-white shadow-2xs">
               ALERTA #{datos.id}
             </span>
-            <h1 className="text-lg sm:text-xl font-semibold tracking-tight text-slate-900">
+            <h1 className="text-lg sm:text-2xl font-semibold tracking-tight text-slate-900">
               Datos Generales de Alerta
             </h1>
           </div>
@@ -98,7 +330,7 @@ function Alt_Detalle_alerta() {
         </div>
       </div>
 
-      {/* CARD 1: DATOS GENERALES (ESTILO SHADCN TABLE + BADGES) */}
+      {/* CARD 1: DATOS GENERALES */}
       <section className="rounded-xl border border-slate-200 bg-white shadow-2xs overflow-hidden">
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 bg-white">
           <div className="flex items-center gap-2">
@@ -185,7 +417,7 @@ function Alt_Detalle_alerta() {
         </div>
       </section>
 
-      {/* CARD 2: PESTAÑAS JUSTIFICACIÓN DE ALERTA / INSTRUCCIONES (ESTILO SHADCN TABS) */}
+      {/* CARD 2: PESTAÑAS JUSTIFICACIÓN DE ALERTA / INSTRUCCIONES */}
       <section className="rounded-xl border border-slate-200 bg-white shadow-2xs overflow-hidden">
         <div className="border-b border-slate-200 bg-slate-50/60 px-5 py-3 flex flex-wrap items-center justify-between gap-3">
           <div
@@ -224,7 +456,6 @@ function Alt_Detalle_alerta() {
           </div>
         </div>
 
-        {/* CONTENIDO DE PESTAÑA ACTIVA */}
         <div className="p-5">
           {activeTab === 'justificacion' && (
             <div className="space-y-4">
@@ -353,6 +584,7 @@ function Alt_Detalle_alerta() {
         isOpen={modalEdicionAbierto}
         onClose={() => setModalEdicionAbierto(false)}
         initialData={datos}
+        userData={userData}
         onSaveSuccess={handleActualizarDesdeModal}
       />
     </div>

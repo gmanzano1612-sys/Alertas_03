@@ -18,8 +18,23 @@ import {
   Undo2,
   Redo2,
   Trash2,
-  Code2
+  Code2,
+  Link2,
+  Unlink,
+  ExternalLink
 } from 'lucide-react';
+
+const sanitizeUrl = (rawUrl) => {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return '';
+  if (/^(https?:\/\/|mailto:|\/|#)/i.test(trimmed)) {
+    return trimmed;
+  }
+  if (/^[a-z0-9.-]+\.[a-z]{2,}(\/.*)?$/i.test(trimmed)) {
+    return `https://${trimmed}`;
+  }
+  return '';
+};
 
 const EditorDescripcion = forwardRef(function EditorDescripcion(
   { initialHtml = '<p>Justificación Alerta</p>', label = 'Descripción y Observaciones' },
@@ -33,6 +48,11 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
 
   const [selectedImg, setSelectedImg] = useState(null);
   const [imgWidthPercent, setImgWidthPercent] = useState(50);
+
+  const [selectedLink, setSelectedLink] = useState(null);
+  const [showLinkModal, setShowLinkModal] = useState(false);
+  const [linkText, setLinkText] = useState('');
+  const [linkUrl, setLinkUrl] = useState('');
 
   const editorRef = useRef(null);
   const fileInputRef = useRef(null);
@@ -52,7 +72,6 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
     const parser = new DOMParser();
     const doc = parser.parseFromString(rawHtml, 'text/html');
 
-    // Elimina etiquetas con namespaces de Office (ej. o:p, w:*, m:*, v:*)
     doc.body.querySelectorAll('*').forEach((el) => {
       const tag = el.tagName.toLowerCase();
       if (tag.includes(':')) {
@@ -60,7 +79,6 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
         return;
       }
 
-      // Quita atributos redundantes o de presentación antigua
       ['align', 'valign', 'class', 'lang', 'dir'].forEach((attr) => {
         el.removeAttribute(attr);
       });
@@ -69,9 +87,24 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
         el.style.outline = '';
         el.style.outlineOffset = '';
       }
+
+      if (tag === 'a') {
+        const cleanHref = sanitizeUrl(el.getAttribute('href'));
+        if (!cleanHref) {
+          el.replaceWith(...el.childNodes);
+        } else {
+          el.setAttribute('href', cleanHref);
+          if (/^https?:\/\//i.test(cleanHref)) {
+            el.setAttribute('target', '_blank');
+            el.setAttribute('rel', 'noopener noreferrer');
+          }
+          if (!el.getAttribute('style')) {
+            el.setAttribute('style', 'color: #2563eb; text-decoration: underline;');
+          }
+        }
+      }
     });
 
-    // Elimina nodos de texto que solo contienen saltos de línea/espacios entre etiquetas de bloque
     const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
     const emptyTextNodes = [];
     while (walker.nextNode()) {
@@ -82,13 +115,12 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
     }
     emptyTextNodes.forEach((n) => n.remove());
 
-    // Elimina párrafos o divs vacíos (sin texto ni imagen)
     const blockSelectors = 'p, div, h1, h2, h3, h4, h5, h6';
     let removedEmptyBlock = true;
     while (removedEmptyBlock) {
       removedEmptyBlock = false;
       doc.body.querySelectorAll(blockSelectors).forEach((block) => {
-        const hasMedia = block.querySelector('img, svg, video, canvas, iframe');
+        const hasMedia = block.querySelector('img, svg, video, canvas, iframe, a');
         const cleanText = (block.textContent || '').replace(/\u00a0/g, '').trim();
         if (!hasMedia && cleanText === '') {
           block.remove();
@@ -156,6 +188,18 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
     }
   };
 
+  const findAncestorLink = (startNode) => {
+    let curr = startNode;
+    if (curr && curr.nodeType === Node.TEXT_NODE) {
+      curr = curr.parentNode;
+    }
+    while (curr && curr !== editorRef.current && curr.nodeType === Node.ELEMENT_NODE) {
+      if (curr.tagName === 'A') return curr;
+      curr = curr.parentNode;
+    }
+    return null;
+  };
+
   const updateElementPath = () => {
     const selection = window.getSelection();
     if (!selection || !selection.rangeCount || !editorRef.current) return;
@@ -168,6 +212,9 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
     if (node && node.tagName === 'IMG') {
       selectImageElement(node);
     }
+
+    const linkEl = findAncestorLink(selection.anchorNode);
+    setSelectedLink(linkEl || null);
 
     const path = [];
     while (node && node !== editorRef.current && node.nodeType === Node.ELEMENT_NODE) {
@@ -189,8 +236,17 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
 
   useImperativeHandle(ref, () => ({
     getHtml: () => getCleanHtml(),
+    setHtml: (html) => {
+      clearSelectedImage();
+      setSelectedLink(null);
+      if (editorRef.current) {
+        editorRef.current.innerHTML = html;
+        updateElementPath();
+      }
+    },
     reset: () => {
       clearSelectedImage();
+      setSelectedLink(null);
       if (editorRef.current) {
         editorRef.current.innerHTML = initialHtml;
         setFontSizeLevel(3);
@@ -204,6 +260,77 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
     editorRef.current.focus();
     restoreSelection();
     document.execCommand(command, false, value);
+    updateElementPath();
+  };
+
+  const openLinkDialog = (existingLink = null) => {
+    saveSelection();
+    const targetLink = existingLink || selectedLink || findAncestorLink(window.getSelection()?.anchorNode);
+    const selectionText = window.getSelection ? window.getSelection().toString().trim() : '';
+
+    if (targetLink) {
+      setSelectedLink(targetLink);
+      setLinkText(targetLink.textContent || '');
+      setLinkUrl(targetLink.getAttribute('href') || 'https://');
+    } else {
+      setSelectedLink(null);
+      setLinkText(selectionText || '');
+      setLinkUrl('https://');
+    }
+    setShowLinkModal(true);
+  };
+
+  const handleSaveLink = (e) => {
+    e.preventDefault();
+    const validHref = sanitizeUrl(linkUrl);
+    if (!validHref) {
+      showNotice('Ingresa una URL válida (ej. https://ejemplo.gob.mx).');
+      return;
+    }
+
+    const textoVisible = (linkText || '').trim() || validHref;
+    const isExternal = /^https?:\/\//i.test(validHref);
+    const attrs = isExternal ? ' target="_blank" rel="noopener noreferrer"' : '';
+    const linkHtml = `<a href="${validHref}"${attrs} style="color: #2563eb; text-decoration: underline;">${textoVisible}</a>`;
+
+    if (editorRef.current) {
+      editorRef.current.focus();
+      if (selectedLink && editorRef.current.contains(selectedLink)) {
+        const range = document.createRange();
+        range.selectNode(selectedLink);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        document.execCommand('insertHTML', false, linkHtml);
+        showNotice('Hipervínculo actualizado.');
+      } else {
+        restoreSelection();
+        document.execCommand('insertHTML', false, linkHtml);
+        showNotice('Hipervínculo insertado.');
+      }
+    }
+
+    setShowLinkModal(false);
+    updateElementPath();
+  };
+
+  const handleRemoveLink = () => {
+    if (!editorRef.current) return;
+    editorRef.current.focus();
+
+    if (selectedLink && editorRef.current.contains(selectedLink)) {
+      const range = document.createRange();
+      range.selectNodeContents(selectedLink);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+    } else {
+      restoreSelection();
+    }
+
+    document.execCommand('unlink', false, null);
+    setSelectedLink(null);
+    showNotice('Hipervínculo eliminado.');
     updateElementPath();
   };
 
@@ -376,7 +503,6 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
     const parser = new DOMParser();
     const doc = parser.parseFromString(rawHtml, 'text/html');
 
-    {/*Tamaño de letra*/}
     const fontSizeMap = {
       '1': '10px',
       '2': '13px',
@@ -445,6 +571,15 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
 
       if (el.tagName === 'IMG') {
         preservedStyles.push('max-width: 100%', 'height: auto', 'border-radius: 8px');
+      }
+
+      if (el.tagName === 'A') {
+        const href = sanitizeUrl(el.getAttribute('href'));
+        if (href) {
+          el.setAttribute('href', href);
+          if (!colorVal) preservedStyles.push('color: #2563eb');
+          if (!textDecorationVal) preservedStyles.push('text-decoration: underline');
+        }
       }
 
       ['class', 'lang', 'align', 'valign'].forEach((attr) => el.removeAttribute(attr));
@@ -537,7 +672,7 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
         )}
       </div>
 
-      <div className="border border-gray-200 rounded-xl overflow-hidden bg-white shadow-2xs">
+      <div className="border border-gray-200 rounded-xl overflow-hidden bg-white shadow-2xs relative">
         <div className="bg-gray-100/90 px-3 py-1.5 border-b border-gray-200 flex items-center justify-between text-xs text-gray-700 font-medium">
           <div className="flex items-center gap-4">
             <span>Inicio</span>
@@ -556,8 +691,7 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
           </div>
         </div>
 
-      {/*Seccion Acciones rapidas*/}
-
+        {/* Barra de herramientas */}
         <div className="bg-white px-3 py-2 border-b border-gray-200 flex flex-wrap items-center gap-1.5 text-gray-700">
           <div className="flex items-center gap-0.5 pr-2 border-r border-gray-200">
             <button
@@ -594,8 +728,6 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
             </button>
           </div>
 
-      {/*Seccion Edicion Basica negrita, subrayada, cursiva y tachada */}
-
           <div className="flex items-center gap-0.5 pr-2 border-r border-gray-200">
             <button
               type="button"
@@ -631,8 +763,6 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
             </button>
           </div>
 
-      {/*Seccion de Tamaño de letra*/}
-
           <div className="flex items-center gap-1 pr-2 border-r border-gray-200">
             <button
               type="button"
@@ -667,8 +797,6 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
             </button>
           </div>
 
-      {/*Seccion Color de letra*/}
-
           <div className="flex items-center gap-1.5 pr-2 border-r border-gray-200">
             <label
               className="flex items-center gap-1 px-2 py-1 hover:bg-gray-100 rounded-lg transition cursor-pointer text-xs"
@@ -683,7 +811,6 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
               />
             </label>
 
-        {/*Seccion Resaltador de Texto*/}
             <div className="flex items-center gap-0.5 rounded-lg hover:bg-gray-100 px-1.5 py-1 transition">
               <button
                 type="button"
@@ -703,7 +830,7 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
               />
             </div>
           </div>
-      {/*Seccion Alineado de Texto*/}
+
           <div className="flex items-center gap-0.5 pr-2 border-r border-gray-200">
             <button
               type="button"
@@ -739,9 +866,34 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
             </button>
           </div>
 
-    {/*Seccion Boton de imagen Y ajustador de Tamaño*/}
+          {/* Hipervínculo e Imagen */}
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => openLinkDialog(null)}
+              className={`flex items-center gap-1 px-2.5 py-1.5 border rounded-lg text-xs font-medium transition cursor-pointer ${
+                selectedLink
+                  ? 'bg-[#691C32]/10 border-[#691C32]/40 text-[#691C32]'
+                  : 'bg-gray-50 hover:bg-gray-100 border-gray-200 text-gray-700'
+              }`}
+              title="Insertar o editar hipervínculo"
+            >
+              <Link2 size={15} />
+              <span>Enlace</span>
+            </button>
 
-          <div className="flex items-center">
+            {selectedLink && (
+              <button
+                type="button"
+                onClick={handleRemoveLink}
+                className="flex items-center gap-1 px-2 py-1.5 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg text-xs font-medium text-red-700 transition cursor-pointer"
+                title="Quitar hipervínculo"
+              >
+                <Unlink size={14} />
+                <span>Quitar enlace</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => {
@@ -763,6 +915,90 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
             />
           </div>
         </div>
+
+        {/* Barra de acción rápida para enlace activo */}
+        {selectedLink && !showLinkModal && (
+          <div className="bg-blue-50/70 px-3 py-1.5 border-b border-blue-200/70 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="font-semibold text-blue-900 shrink-0">Enlace:</span>
+              <span className="text-blue-700 truncate font-mono text-[11px]">
+                {selectedLink.getAttribute('href')}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => openLinkDialog(selectedLink)}
+                className="px-2 py-0.5 bg-white hover:bg-blue-100/60 border border-blue-200 rounded-md text-[11px] font-medium text-blue-900 transition cursor-pointer"
+              >
+                Editar
+              </button>
+              <a
+                href={sanitizeUrl(selectedLink.getAttribute('href')) || '#'}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 px-2 py-0.5 bg-white hover:bg-blue-100/60 border border-blue-200 rounded-md text-[11px] font-medium text-blue-900 transition"
+              >
+                <ExternalLink size={12} />
+                <span>Abrir</span>
+              </a>
+            </div>
+          </div>
+        )}
+
+        {/* Formulario embebido para crear/editar hipervínculo */}
+        {showLinkModal && (
+          <div className="bg-[#691C32]/5 px-3.5 py-3 border-b border-[#691C32]/20">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-gray-600 uppercase tracking-wider block">
+                  Texto visible
+                </label>
+                <input
+                  type="text"
+                  value={linkText}
+                  onChange={(e) => setLinkText(e.target.value)}
+                  placeholder="Ej. Consulta de expediente"
+                  className="w-full px-2.5 py-1.5 bg-white border border-gray-200 rounded-lg text-xs text-gray-800 focus:outline-none focus:border-[#691C32]"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-gray-600 uppercase tracking-wider block">
+                  URL / Enlace
+                </label>
+                <input
+                  type="text"
+                  value={linkUrl}
+                  onChange={(e) => setLinkUrl(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleSaveLink(e);
+                    }
+                  }}
+                  placeholder="https://..."
+                  className="w-full px-2.5 py-1.5 bg-white border border-gray-200 rounded-lg text-xs text-gray-800 focus:outline-none focus:border-[#691C32]"
+                />
+              </div>
+            </div>
+            <div className="mt-2.5 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowLinkModal(false)}
+                className="px-3 py-1 bg-white hover:bg-gray-100 border border-gray-200 rounded-lg text-[11px] font-medium text-gray-700 transition cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveLink}
+                className="px-3 py-1 bg-[#691C32] hover:bg-[#521527] rounded-lg text-[11px] font-bold text-white transition cursor-pointer"
+              >
+                {selectedLink ? 'Actualizar enlace' : 'Insertar enlace'}
+              </button>
+            </div>
+          </div>
+        )}
 
         {selectedImg && (
           <div className="bg-[#691C32]/5 px-3 py-2 border-b border-[#691C32]/20 flex flex-wrap items-center justify-between gap-2 text-xs">

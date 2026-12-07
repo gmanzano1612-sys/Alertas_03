@@ -16,24 +16,34 @@ import Alt_Detalle_alerta from './components/Alt_Detalle_alerta';
 import BackgroundNodes from './components/BackgroundNodes';
 import './index.css';
 
+const esRutaDetalleAlerta = () => {
+  if (typeof window === 'undefined') return false;
+  const hash = window.location.hash || '';
+  const search = window.location.search || '';
+  return (
+    hash.includes('detalle-alerta') ||
+    search.includes('detalle-alerta') ||
+    new URLSearchParams(search).get('detalleAlerta') === '1'
+  );
+};
+
+const obtenerVistaInicial = () => {
+  if (esRutaDetalleAlerta()) return 'detalles';
+  const path = window.location.pathname.replace('/', '');
+  return path || 'dashboard';
+};
+
 function App() {
   const [token, setToken] = useState(localStorage.getItem('token') || '');
   const [collapsed, setCollapsed] = useState(false);
   const [userData, setUserData] = useState(null);
   const [showInactivityModal, setShowInactivityModal] = useState(false);
-  
-  // Estado para controlar la apertura del modal de nueva alerta sin redireccionar
   const [isNuevaAlertaOpen, setIsNuevaAlertaOpen] = useState(false);
+  const [currentView, setCurrentView] = useState(obtenerVistaInicial);
 
   const warningTimerRef = useRef(null);
   const logoutTimerRef = useRef(null);
 
-  const [currentView, setCurrentView] = useState(() => {
-    const path = window.location.pathname.replace('/', '');
-    return path || 'dashboard';
-  });
-
-  // Función robusta para cerrar sesión y forzar el estado de Login
   const handleLogout = useCallback(() => {
     if (warningTimerRef.current) clearTimeout(warningTimerRef.current);
     if (logoutTimerRef.current) clearTimeout(logoutTimerRef.current);
@@ -43,16 +53,16 @@ function App() {
     setShowInactivityModal(false);
     window.history.pushState({}, '', '/');
     setCurrentView('dashboard');
-    setToken(''); 
+    setToken('');
   }, []);
 
   const resetInactivityTimers = useCallback(() => {
     if (warningTimerRef.current) clearTimeout(warningTimerRef.current);
     if (logoutTimerRef.current) clearTimeout(logoutTimerRef.current);
 
-    const TOTAL_INACTIVITY_TIME = 20 * 60 * 1000; 
-    const WARNING_TIME = TOTAL_INACTIVITY_TIME * 0.8; 
-    const REMAINING_TIME = TOTAL_INACTIVITY_TIME - WARNING_TIME; 
+    const TOTAL_INACTIVITY_TIME = 20 * 60 * 1000;
+    const WARNING_TIME = TOTAL_INACTIVITY_TIME * 0.8;
+    const REMAINING_TIME = TOTAL_INACTIVITY_TIME - WARNING_TIME;
 
     warningTimerRef.current = setTimeout(() => {
       setShowInactivityModal(true);
@@ -60,7 +70,6 @@ function App() {
       logoutTimerRef.current = setTimeout(() => {
         handleLogout();
       }, REMAINING_TIME);
-
     }, WARNING_TIME);
   }, [handleLogout]);
 
@@ -68,7 +77,7 @@ function App() {
     if (!token) return;
 
     const events = ['mousemove', 'mousedown', 'keypress', 'scroll', 'touchstart'];
-    
+
     const handleUserActivity = () => {
       if (!showInactivityModal) {
         resetInactivityTimers();
@@ -98,23 +107,23 @@ function App() {
 
   useEffect(() => {
     if (token) {
-      axios.get('http://127.0.0.1:8000/api/dashboard/', {
-        headers: { Authorization: `Token ${token}` }
-      })
-      .then(response => {
-        setUserData(response.data);
-      })
-      .catch(err => {
-        console.error("Error al obtener datos del usuario:", err);
-        if (err.response && err.response.status === 401) {
-          handleLogout();
-        }
-      });
+      axios
+        .get('http://127.0.0.1:8000/api/dashboard/', {
+          headers: { Authorization: `Token ${token}` }
+        })
+        .then((response) => {
+          setUserData(response.data);
+        })
+        .catch((err) => {
+          console.error('Error al obtener datos del usuario:', err);
+          if (err.response && err.response.status === 401) {
+            handleLogout();
+          }
+        });
     }
   }, [token, handleLogout]);
 
-  // Interceptor para abrir el modal si la vista seleccionada es 'nalerta'
-  const navigateTo = (view) => {
+  const navigateTo = useCallback((view) => {
     if (view === 'nalerta') {
       setIsNuevaAlertaOpen(true);
       return;
@@ -122,47 +131,56 @@ function App() {
     const path = view === 'dashboard' ? '/' : `/${view}`;
     window.history.pushState({}, '', path);
     setCurrentView(view);
-  };
+  }, []);
 
   useEffect(() => {
-    const handlePopState = () => {
+    const sincronizarRuta = () => {
+      if (esRutaDetalleAlerta()) {
+        setCurrentView('detalles');
+        return;
+      }
       const path = window.location.pathname.replace('/', '');
       setCurrentView(path || 'dashboard');
     };
-    window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
+
+    sincronizarRuta();
+    window.addEventListener('popstate', sincronizarRuta);
+    window.addEventListener('hashchange', sincronizarRuta);
+    return () => {
+      window.removeEventListener('popstate', sincronizarRuta);
+      window.removeEventListener('hashchange', sincronizarRuta);
+    };
   }, []);
 
   if (!token) {
     return (
-      <Login 
+      <Login
         setToken={(newToken) => {
           localStorage.setItem('token', newToken);
           setToken(newToken);
-          navigateTo('dashboard');
-        }} 
+          navigateTo(esRutaDetalleAlerta() ? 'detalles' : 'dashboard');
+        }}
       />
     );
   }
 
- return (
+  return (
     <div className="relative w-screen h-screen flex bg-[#f8f9fa] overflow-hidden font-sans">
       <BackgroundNodes />
 
       {/* 1. BARRA LATERAL */}
-      <Sidebar 
-        collapsed={collapsed} 
-        currentView={currentView} 
-        onNavigate={navigateTo} 
+      <Sidebar
+        collapsed={collapsed}
+        currentView={currentView}
+        onNavigate={navigateTo}
       />
 
       {/* 2. CONTENEDOR PRINCIPAL DERECHO */}
       <div className="relative z-10 flex-1 flex flex-col h-screen overflow-hidden">
-        
-        <Header 
+        <Header
           collapsed={collapsed}
           setCollapsed={setCollapsed}
-          currentView={currentView} 
+          currentView={currentView}
           handleLogout={handleLogout}
           onNavigate={navigateTo}
           userData={userData}
@@ -175,42 +193,46 @@ function App() {
           )}
 
           {currentView === 'modulo01' && (
-            <Modulo01 
+            <Modulo01
               token={token}
-              onBack={() => navigateTo('dashboard')} 
+              onBack={() => navigateTo('dashboard')}
+            />
+          )}
+
+          {currentView === 'modulo02' && (
+            <Modulo02
+              token={token}
+              onBack={() => navigateTo('dashboard')}
             />
           )}
 
           {currentView === 'perfil' && (
-            <Alt_perfil_usuario 
+            <Alt_perfil_usuario
               token={token}
-              onBack={() => navigateTo('dashboard')} 
+              onBack={() => navigateTo('dashboard')}
             />
           )}
 
           {currentView === 'detalles' && (
             <Alt_Detalle_alerta
               token={token}
-              onBack={() => navigateTo('dashboard')} 
+              userData={userData}
+              onBack={() => navigateTo('dashboard')}
             />
           )}
-
-          
         </main>
-
       </div>
 
       {/* 3. FOOTER FIJO DE LADO A LADO POR ENCIMA DE TODO */}
       <Footer collapsed={collapsed} />
 
       {/* VENTANA EMERGENTE (MODAL) DE NUEVA ALERTA */}
-      <Atl_nueva_alerta 
+      <Atl_nueva_alerta
         isOpen={isNuevaAlertaOpen}
         token={token}
         onClose={() => setIsNuevaAlertaOpen(false)}
         onSaveSuccess={() => {
           setIsNuevaAlertaOpen(false);
-          // Opcional: recargar datos o mostrar notificación de éxito
         }}
       />
 
@@ -260,7 +282,6 @@ function App() {
           </div>
         </div>
       )}
-
     </div>
   );
 }
