@@ -323,7 +323,8 @@ function Dashboard({ onNavigate, userData = null, onSaveSuccess = null }) {
 
   return (
     <div className="w-full max-w-none space-y-6 pb-20">
-      {/* 1. BANNER PRINCIPAL INSTITUCIONAL */}
+      {/*
+      {/* 1. BANNER PRINCIPAL INSTITUCIONAL 
       <div className="relative bg-white/95 backdrop-blur-md rounded-2xl p-6 sm:p-8 border border-gray-200/80 shadow-xs overflow-hidden">
         <div className="absolute -right-10 -bottom-10 opacity-5 text-[#691C32] pointer-events-none">
           <ShieldAlert size={200} />
@@ -345,7 +346,7 @@ function Dashboard({ onNavigate, userData = null, onSaveSuccess = null }) {
             </p>
           </div>
 
-          {/* INDICADOR DE ALERTAS ACTIVAS */}
+          {/* INDICADOR DE ALERTAS ACTIVAS
           <div className="bg-[#691C32] text-white px-6 py-3.5 rounded-xl text-center shadow-md flex flex-col items-center justify-center shrink-0 border border-[#521527]">
             <span className="text-[10px] uppercase font-bold tracking-widest text-white/80 block">
               Alertas Registradas
@@ -357,7 +358,7 @@ function Dashboard({ onNavigate, userData = null, onSaveSuccess = null }) {
         </div>
       </div>
 
-      {/* 2. MÉTRICAS / STATUS RÁPIDO DEL SISTEMA */}
+      {/* 2. MÉTRICAS / STATUS RÁPIDO DEL SISTEMA 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="bg-white/95 backdrop-blur-md p-5 rounded-xl border border-gray-200/80 shadow-xs flex items-center justify-between">
           <div className="space-y-1">
@@ -403,6 +404,7 @@ function Dashboard({ onNavigate, userData = null, onSaveSuccess = null }) {
         </div>
       </div>
 
+*/}
       {/* 3. GRILLA DE ALERTAS (DATOS.TXT) */}
       <div className="bg-white/95 backdrop-blur-md rounded-2xl border border-gray-200/90 shadow-xs overflow-hidden">
         <div className="h-1 bg-gradient-to-r from-[#691C32] via-[#8E2946] to-amber-500 w-full" />
@@ -556,7 +558,7 @@ function Dashboard({ onNavigate, userData = null, onSaveSuccess = null }) {
                         title="Abrir detalle de la alerta en una nueva ventana"
                       >
                         <Pencil size={11} />
-                        <span>Editar</span>
+                        <span>DETALLE</span>
                       </button>
                     </td>
                   </tr>
