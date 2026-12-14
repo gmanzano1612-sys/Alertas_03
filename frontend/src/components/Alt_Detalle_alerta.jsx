@@ -20,13 +20,16 @@ import {
   Eye,
   ZoomIn,
   ZoomOut,
-  RotateCcw
+  RotateCcw,
+  Sparkles
 } from 'lucide-react';
 import EditorDescripcion from './EditorDescripcion';
 import Atl_nueva_alerta from './Atl_nueva_alerta';
+import { formService } from '../services/formService';
 
 const STORAGE_KEY_HISTORIAL_BD = 'alerta_sim_bd_filas';
 const STORAGE_KEY_ALERTA_ACTUAL = 'alerta_detalle_seleccionada';
+const TABLA_PLANTILLAS_JUSTIFICACION = 'alt_cat_plantillas';
 const MAX_FILE_SIZE_MB = 15;
 const THUMB_MAX_DIM = 140;
 const IMAGEN_OPTIMA_MAX_DIM = 1280;
@@ -54,6 +57,25 @@ const DATOS_ESTATICOS = {
   instruccionesHtml:
     '<p>Instrucciones operativas de ejemplo para el seguimiento de la alerta.</p>',
   archivos: []
+};
+
+const normalizarTextoComparacion = (valor = '') =>
+  String(valor || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase();
+
+const textoPlantillaAHtml = (texto = '') => {
+  const limpio = String(texto || '').trim();
+  if (!limpio) return '<p></p>';
+  if (/^<(p|div|ul|ol|h[1-6]|blockquote)\b/i.test(limpio)) {
+    return limpio;
+  }
+  return limpio
+    .split(/\n{2,}|\r\n\r\n/)
+    .map((bloque) => `<p>${bloque.replace(/\n/g, '<br />')}</p>`)
+    .join('');
 };
 
 const obtenerParametroIdUrl = () => {
@@ -500,6 +522,12 @@ function Alt_Detalle_alerta({
   const [activeTab, setActiveTab] = useState('justificacion');
   const [editandoJustificacion, setEditandoJustificacion] = useState(false);
   const [editandoInstrucciones, setEditandoInstrucciones] = useState(false);
+  const [plantillasJustificacion, setPlantillasJustificacion] = useState([]);
+  const [cargandoPlantillas, setCargandoPlantillas] = useState(false);
+  const [errorPlantillas, setErrorPlantillas] = useState('');
+  const [tipoRiesgoFiltro, setTipoRiesgoFiltro] = useState('');
+  const [plantillaSeleccionadaId, setPlantillaSeleccionadaId] = useState('');
+  const [editorJustificacionKey, setEditorJustificacionKey] = useState(0);
   const [modalEdicionAbierto, setModalEdicionAbierto] = useState(false);
   const [arrastrandoArchivo, setArrastrandoArchivo] = useState(false);
   const [procesandoArchivos, setProcesandoArchivos] = useState(false);
@@ -516,6 +544,231 @@ function Alt_Detalle_alerta({
   const inputArchivoRef = useRef(null);
   const urlsGeneradasRef = useRef(new Set());
   const inicioArrastreRef = useRef({ x: 0, y: 0, origX: 0, origY: 0 });
+
+  const areaUsuarioPerfil = useMemo(() => {
+    const fuentesCandidatas = [userData];
+
+    if (typeof window !== 'undefined') {
+      const clavesStorage = ['usuario_perfil', 'userData', 'usuario', 'sesion_usuario'];
+      for (const clave of clavesStorage) {
+        try {
+          const raw = localStorage.getItem(clave);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === 'object') {
+              fuentesCandidatas.push(
+                parsed.userData || parsed.usuario || parsed.perfil || parsed
+              );
+            }
+          }
+        } catch {
+          // Ignora error de lectura en storage
+        }
+      }
+    }
+
+    for (const fuente of fuentesCandidatas) {
+      if (!fuente || typeof fuente !== 'object') continue;
+      const perfil =
+        fuente.perfil && typeof fuente.perfil === 'object' ? fuente.perfil : fuente;
+
+      const id = String(
+        perfil.area_id ??
+          perfil.id_area ??
+          fuente.area_id ??
+          fuente.id_area ??
+          ''
+      ).trim();
+
+      const nombre = String(
+        perfil.area_nombre ??
+          perfil.nombre_area ??
+          (typeof perfil.area === 'string'
+            ? perfil.area
+            : perfil.area?.nombre ?? perfil.area?.label ?? '') ??
+          fuente.area_nombre ??
+          fuente.nombre_area ??
+          (typeof fuente.area === 'string'
+            ? fuente.area
+            : fuente.area?.nombre ?? fuente.area?.label ?? '') ??
+          ''
+      ).trim();
+
+      if (id || nombre) {
+        return {
+          id,
+          nombre,
+          nombreNorm: normalizarTextoComparacion(nombre)
+        };
+      }
+    }
+
+    return { id: '', nombre: '', nombreNorm: '' };
+  }, [userData]);
+
+  const cargarPlantillasJustificacion = useCallback(async () => {
+    setCargandoPlantillas(true);
+    setErrorPlantillas('');
+    try {
+      const filas = await formService.getCatalogo(
+        TABLA_PLANTILLAS_JUSTIFICACION,
+        200
+      );
+      const normalizadas = Array.isArray(filas)
+        ? filas.map((item, idx) => ({
+            id_plantilla: String(item.id_plantilla ?? item.id ?? idx + 1),
+            area_id: String(item.area_id ?? item.id_area ?? '').trim(),
+            area_nombre: String(
+              item.area_nombre ?? item.nombre_area ?? item.area ?? ''
+            ).trim(),
+            modulo: String(item.modulo ?? ''),
+            tipo_alerta: String(item.tipo_alerta ?? ''),
+            riesgo_asociado: String(
+              item.riesgo_asociado ?? item.tipo_riesgo ?? item.tipoRiesgo ?? ''
+            ).trim(),
+            subriesgo_asociado: String(item.subriesgo_asociado ?? ''),
+            nombre_plantilla: String(
+              item.nombre_plantilla ?? item.nombre ?? `Plantilla #${idx + 1}`
+            ),
+            texto_justificacion: String(
+              item.texto_justificacion ?? item.texto ?? item.justificacion ?? ''
+            )
+          }))
+        : [];
+      setPlantillasJustificacion(normalizadas);
+    } catch (error) {
+      setErrorPlantillas(
+        error?.message || 'No se pudieron consultar las plantillas de justificación.'
+      );
+      setPlantillasJustificacion([]);
+    } finally {
+      setCargandoPlantillas(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (
+      editandoJustificacion &&
+      plantillasJustificacion.length === 0 &&
+      !cargandoPlantillas
+    ) {
+      cargarPlantillasJustificacion();
+    }
+  }, [
+    editandoJustificacion,
+    plantillasJustificacion.length,
+    cargandoPlantillas,
+    cargarPlantillasJustificacion
+  ]);
+
+  const plantillasPorAreaUsuario = useMemo(() => {
+    const tieneFiltroId = Boolean(areaUsuarioPerfil.id);
+    const tieneFiltroNombre = Boolean(areaUsuarioPerfil.nombreNorm);
+
+    if (!tieneFiltroId && !tieneFiltroNombre) {
+      return plantillasJustificacion;
+    }
+
+    return plantillasJustificacion.filter((pl) => {
+      const plAreaId = String(pl.area_id || '').trim();
+      const plAreaNorm = normalizarTextoComparacion(pl.area_nombre);
+
+      if (!plAreaId && !plAreaNorm) return true;
+
+      const coincideId = tieneFiltroId && plAreaId && plAreaId === areaUsuarioPerfil.id;
+      const coincideNombre =
+        tieneFiltroNombre && plAreaNorm && plAreaNorm === areaUsuarioPerfil.nombreNorm;
+
+      return coincideId || coincideNombre;
+    });
+  }, [plantillasJustificacion, areaUsuarioPerfil]);
+
+  const tiposRiesgoDisponibles = useMemo(() => {
+    const mapaRiesgos = new Map();
+
+    plantillasPorAreaUsuario.forEach((pl) => {
+      const riesgo = String(pl.riesgo_asociado || '').trim();
+      const clave = normalizarTextoComparacion(riesgo);
+      if (clave && !mapaRiesgos.has(clave)) {
+        mapaRiesgos.set(clave, riesgo);
+      }
+    });
+
+    return Array.from(mapaRiesgos.values()).sort((a, b) =>
+      a.localeCompare(b, 'es', { sensitivity: 'base' })
+    );
+  }, [plantillasPorAreaUsuario]);
+
+  useEffect(() => {
+    if (!editandoJustificacion) return;
+    if (tiposRiesgoDisponibles.length === 0) {
+      setTipoRiesgoFiltro('');
+      setPlantillaSeleccionadaId('');
+      return;
+    }
+
+    const riesgoAlertaNorm = normalizarTextoComparacion(datos.tipoRiesgo);
+    const coincideAlerta = tiposRiesgoDisponibles.find(
+      (r) => normalizarTextoComparacion(r) === riesgoAlertaNorm
+    );
+    const riesgoInicial = coincideAlerta || tiposRiesgoDisponibles[0];
+
+    setTipoRiesgoFiltro((prev) => {
+      const prevValido = tiposRiesgoDisponibles.some(
+        (r) => normalizarTextoComparacion(r) === normalizarTextoComparacion(prev)
+      );
+      return prevValido ? prev : riesgoInicial;
+    });
+  }, [editandoJustificacion, tiposRiesgoDisponibles, datos.tipoRiesgo]);
+
+  const plantillasFiltradas = useMemo(() => {
+    const tipoActual = String(datos.tipoAlerta || '').trim().toLowerCase();
+    const traficoActual = String(datos.trafico || '').trim().toLowerCase();
+    const riesgoFiltroNorm = normalizarTextoComparacion(tipoRiesgoFiltro);
+
+    const filtradas = plantillasPorAreaUsuario.filter((pl) => {
+      if (!riesgoFiltroNorm) return true;
+      return normalizarTextoComparacion(pl.riesgo_asociado) === riesgoFiltroNorm;
+    });
+
+    return filtradas.sort((a, b) => {
+      const scoreA =
+        (tipoActual && a.tipo_alerta.toLowerCase() === tipoActual ? 4 : 0) +
+        (traficoActual && a.modulo.toLowerCase().includes(traficoActual) ? 1 : 0);
+      const scoreB =
+        (tipoActual && b.tipo_alerta.toLowerCase() === tipoActual ? 4 : 0) +
+        (traficoActual && b.modulo.toLowerCase().includes(traficoActual) ? 1 : 0);
+      return scoreB - scoreA;
+    });
+  }, [plantillasPorAreaUsuario, tipoRiesgoFiltro, datos.tipoAlerta, datos.trafico]);
+
+  useEffect(() => {
+    if (!plantillaSeleccionadaId) return;
+    const sigueDisponible = plantillasFiltradas.some(
+      (p) => String(p.id_plantilla) === String(plantillaSeleccionadaId)
+    );
+    if (!sigueDisponible) {
+      setPlantillaSeleccionadaId('');
+    }
+  }, [plantillasFiltradas, plantillaSeleccionadaId]);
+
+  const plantillaSeleccionada = useMemo(
+    () =>
+      plantillasFiltradas.find(
+        (p) => String(p.id_plantilla) === String(plantillaSeleccionadaId)
+      ) || null,
+    [plantillasFiltradas, plantillaSeleccionadaId]
+  );
+
+  const aplicarPlantillaEnEditor = (plantillaObj) => {
+    if (!plantillaObj) return;
+    const htmlNuevo = textoPlantillaAHtml(plantillaObj.texto_justificacion);
+    setDatos((prev) => ({
+      ...prev,
+      justificacionHtml: htmlNuevo
+    }));
+    setEditorJustificacionKey((k) => k + 1);
+  };
 
   const limpiarUrlsTemporales = useCallback(() => {
     urlsGeneradasRef.current.forEach((url) => {
@@ -570,6 +823,8 @@ function Alt_Detalle_alerta({
       setDatos(construirEstadoDetalle(resolverFuenteAlerta(alerta, initialData)));
       setEditandoJustificacion(false);
       setEditandoInstrucciones(false);
+      setTipoRiesgoFiltro('');
+      setPlantillaSeleccionadaId('');
       setErrorArchivo('');
       setArchivosPendientes([]);
       setIndiceCarrusel(0);
@@ -1186,7 +1441,7 @@ function Alt_Detalle_alerta({
                 <div className="space-y-4">
                   <div className="rounded-xl border border-gray-200/80 bg-slate-50/55 p-4 min-h-[84px] text-xs text-gray-700 leading-relaxed break-words overflow-x-hidden">
                     <div
-                      className="break-words"
+                      className="break-words [&_ul]:list-disc [&_ul]:pl-6 [&_ul]:my-1.5 [&_ol]:list-decimal [&_ol]:pl-6 [&_ol]:my-1.5 [&_li]:my-0.5"
                       dangerouslySetInnerHTML={{ __html: datos.justificacionHtml }}
                     />
                   </div>
@@ -1204,7 +1459,115 @@ function Alt_Detalle_alerta({
                 </div>
               ) : (
                 <div className="space-y-4">
+                  {/* BARRA DE PLANTILLAS FILTRADAS POR ÁREA Y TIPO DE RIESGO */}
+                  <div className="rounded-xl border border-rose-200/80 bg-rose-50/35 p-3.5 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-xs font-bold text-[#4E232E]">
+                        <Sparkles className="h-3.5 w-3.5 text-[#691C32]" />
+                        <span>Plantillas de Justificación Precargadas</span>
+                        {(areaUsuarioPerfil.nombre || areaUsuarioPerfil.id) && (
+                          <span className="ml-1 inline-flex items-center rounded-md bg-white border border-rose-200 px-2 py-0.5 text-[10px] font-semibold text-[#691C32]">
+                            Área: {areaUsuarioPerfil.nombre || `ID ${areaUsuarioPerfil.id}`}
+                          </span>
+                        )}
+                      </div>
+                      {cargandoPlantillas && (
+                        <span className="text-[11px] text-gray-500">
+                          Consultando plantillas...
+                        </span>
+                      )}
+                    </div>
+
+                    {errorPlantillas && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+                        <span>{errorPlantillas}</span>
+                        <button
+                          type="button"
+                          onClick={cargarPlantillasJustificacion}
+                          className="font-semibold underline cursor-pointer"
+                        >
+                          Reintentar
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                      <div className="sm:col-span-4">
+                        <label className="block text-[10px] font-bold text-gray-600 uppercase tracking-wider mb-1">
+                          Tipo de Riesgo
+                        </label>
+                        <select
+                          value={tipoRiesgoFiltro}
+                          onChange={(e) => {
+                            setTipoRiesgoFiltro(e.target.value);
+                            setPlantillaSeleccionadaId('');
+                          }}
+                          disabled={cargandoPlantillas || tiposRiesgoDisponibles.length === 0}
+                          className="w-full rounded-xl border border-gray-300 bg-white px-3 py-2 text-xs text-gray-800 focus:border-[#691C32] focus:outline-none disabled:opacity-60 cursor-pointer"
+                        >
+                          {tiposRiesgoDisponibles.length > 0 ? (
+                            tiposRiesgoDisponibles.map((riesgo) => (
+                              <option key={riesgo} value={riesgo}>
+                                {riesgo}
+                              </option>
+                            ))
+                          ) : (
+                            <option value="">Sin tipos de riesgo en tu área</option>
+                          )}
+                        </select>
+                      </div>
+
+                      <div className="sm:col-span-8">
+                        <label className="block text-[10px] font-bold text-gray-600 uppercase tracking-wider mb-1">
+                          Plantilla Relacionada
+                        </label>
+                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                          <select
+                            value={plantillaSeleccionadaId}
+                            onChange={(e) => {
+                              const idSel = e.target.value;
+                              setPlantillaSeleccionadaId(idSel);
+                              const encontrada = plantillasFiltradas.find(
+                                (p) => String(p.id_plantilla) === String(idSel)
+                              );
+                              if (encontrada) {
+                                aplicarPlantillaEnEditor(encontrada);
+                              }
+                            }}
+                            disabled={cargandoPlantillas || plantillasFiltradas.length === 0}
+                            className="flex-1 rounded-xl border border-gray-300 bg-white px-3 py-2 text-xs text-gray-800 focus:border-[#691C32] focus:outline-none disabled:opacity-60 cursor-pointer"
+                          >
+                            <option value="">
+                              {plantillasFiltradas.length > 0
+                                ? 'Selecciona una plantilla relacionada...'
+                                : 'Sin plantillas para este tipo de riesgo'}
+                            </option>
+                            {plantillasFiltradas.map((pl) => (
+                              <option key={pl.id_plantilla} value={pl.id_plantilla}>
+                                {pl.nombre_plantilla}
+                                {pl.modulo ? ` · ${pl.modulo}` : ''}
+                                {pl.tipo_alerta ? ` (${pl.tipo_alerta})` : ''}
+                              </option>
+                            ))}
+                          </select>
+
+                          {plantillaSeleccionada && (
+                            <button
+                              type="button"
+                              onClick={() => aplicarPlantillaEnEditor(plantillaSeleccionada)}
+                              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#691C32]/30 bg-white hover:bg-rose-50 text-[#691C32] font-semibold text-xs px-3 py-2 transition cursor-pointer shrink-0"
+                            >
+                              <Sparkles className="h-3.5 w-3.5" />
+                              <span>Reemplazar con plantilla</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
                   <EditorDescripcion
+                    key={`justificacion-editor-${editorJustificacionKey}`}
                     ref={justificacionRef}
                     initialHtml={datos.justificacionHtml}
                     label="Editar Justificación de la Alerta"
@@ -1212,7 +1575,11 @@ function Alt_Detalle_alerta({
                   <div className="flex items-center justify-end gap-2 pt-1">
                     <button
                       type="button"
-                      onClick={() => setEditandoJustificacion(false)}
+                      onClick={() => {
+                        setEditandoJustificacion(false);
+                        setTipoRiesgoFiltro('');
+                        setPlantillaSeleccionadaId('');
+                      }}
                       className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-3.5 py-2 text-xs font-semibold text-gray-700 shadow-2xs hover:bg-gray-50 transition cursor-pointer"
                     >
                       <X className="h-3.5 w-3.5" />
@@ -1249,11 +1616,10 @@ function Alt_Detalle_alerta({
                 <div className="space-y-4">
                   <div className="rounded-xl border border-gray-200/80 bg-slate-50/55 p-4 min-h-[84px] text-xs text-gray-700 leading-relaxed break-words overflow-x-hidden">
                     <div
-                      className="break-words"
+                      className="break-words [&_ul]:list-disc [&_ul]:pl-6 [&_ul]:my-1.5 [&_ol]:list-decimal [&_ol]:pl-6 [&_ol]:my-1.5 [&_li]:my-0.5"
                       dangerouslySetInnerHTML={{ __html: datos.instruccionesHtml }}
                     />
                   </div>
-
                   <div className="flex justify-start">
                     <button
                       type="button"

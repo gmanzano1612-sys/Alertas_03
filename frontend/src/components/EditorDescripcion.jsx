@@ -4,20 +4,20 @@ import {
   Italic,
   Underline,
   Strikethrough,
+  List,
+  ListOrdered,
   AlignLeft,
   AlignCenter,
   AlignRight,
   AlignJustify,
   Copy,
   ClipboardPaste,
-  ImagePlus,
   Plus,
   Minus,
   Palette,
   Highlighter,
   Undo2,
   Redo2,
-  Trash2,
   Code2,
   Link2,
   Unlink,
@@ -46,16 +46,12 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
   const [fontSizeLevel, setFontSizeLevel] = useState(3);
   const [statusNotice, setStatusNotice] = useState('');
 
-  const [selectedImg, setSelectedImg] = useState(null);
-  const [imgWidthPercent, setImgWidthPercent] = useState(50);
-
   const [selectedLink, setSelectedLink] = useState(null);
   const [showLinkModal, setShowLinkModal] = useState(false);
   const [linkText, setLinkText] = useState('');
   const [linkUrl, setLinkUrl] = useState('');
 
   const editorRef = useRef(null);
-  const fileInputRef = useRef(null);
   const savedRangeRef = useRef(null);
 
   const showNotice = (msg) => {
@@ -65,12 +61,14 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
     }, 2500);
   };
 
-  // Compacta el HTML eliminando basura de Word, párrafos vacíos y espacios/saltos sobrantes entre etiquetas
+  // Compacta el HTML eliminando basura de Word, imágenes, párrafos vacíos y espacios/saltos sobrantes
   const compactHtml = (rawHtml) => {
     if (!rawHtml) return '';
 
     const parser = new DOMParser();
     const doc = parser.parseFromString(rawHtml, 'text/html');
+
+    doc.body.querySelectorAll('img').forEach((imgEl) => imgEl.remove());
 
     doc.body.querySelectorAll('*').forEach((el) => {
       const tag = el.tagName.toLowerCase();
@@ -82,11 +80,6 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
       ['align', 'valign', 'class', 'lang', 'dir'].forEach((attr) => {
         el.removeAttribute(attr);
       });
-
-      if (tag === 'img') {
-        el.style.outline = '';
-        el.style.outlineOffset = '';
-      }
 
       if (tag === 'a') {
         const cleanHref = sanitizeUrl(el.getAttribute('href'));
@@ -115,14 +108,14 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
     }
     emptyTextNodes.forEach((n) => n.remove());
 
-    const blockSelectors = 'p, div, h1, h2, h3, h4, h5, h6';
+    const blockSelectors = 'p, div, h1, h2, h3, h4, h5, h6, ul, ol, li';
     let removedEmptyBlock = true;
     while (removedEmptyBlock) {
       removedEmptyBlock = false;
       doc.body.querySelectorAll(blockSelectors).forEach((block) => {
-        const hasMedia = block.querySelector('img, svg, video, canvas, iframe, a');
+        const hasChildContent = block.querySelector('svg, video, canvas, iframe, a, li');
         const cleanText = (block.textContent || '').replace(/\u00a0/g, '').trim();
-        if (!hasMedia && cleanText === '') {
+        if (!hasChildContent && cleanText === '') {
           block.remove();
           removedEmptyBlock = true;
         }
@@ -158,36 +151,6 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
     selection.addRange(savedRangeRef.current);
   };
 
-  const clearSelectedImage = () => {
-    if (selectedImg) {
-      selectedImg.style.outline = '';
-      selectedImg.style.outlineOffset = '';
-    }
-    setSelectedImg(null);
-  };
-
-  const selectImageElement = (imgEl) => {
-    if (!imgEl || imgEl.tagName !== 'IMG') return;
-    if (selectedImg && selectedImg !== imgEl) {
-      selectedImg.style.outline = '';
-      selectedImg.style.outlineOffset = '';
-    }
-    imgEl.style.outline = '2px solid #691C32';
-    imgEl.style.outlineOffset = '2px';
-    setSelectedImg(imgEl);
-
-    const currentWidth = imgEl.style.width || '';
-    const matchPercent = currentWidth.match(/^(\d+)%$/);
-    if (matchPercent) {
-      setImgWidthPercent(Number(matchPercent[1]));
-    } else if (editorRef.current && editorRef.current.clientWidth > 0) {
-      const pct = Math.min(100, Math.max(10, Math.round((imgEl.clientWidth / editorRef.current.clientWidth) * 100)));
-      setImgWidthPercent(pct);
-    } else {
-      setImgWidthPercent(50);
-    }
-  };
-
   const findAncestorLink = (startNode) => {
     let curr = startNode;
     if (curr && curr.nodeType === Node.TEXT_NODE) {
@@ -207,10 +170,6 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
     let node = selection.anchorNode;
     if (node && node.nodeType === Node.TEXT_NODE) {
       node = node.parentNode;
-    }
-
-    if (node && node.tagName === 'IMG') {
-      selectImageElement(node);
     }
 
     const linkEl = findAncestorLink(selection.anchorNode);
@@ -237,7 +196,6 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
   useImperativeHandle(ref, () => ({
     getHtml: () => getCleanHtml(),
     setHtml: (html) => {
-      clearSelectedImage();
       setSelectedLink(null);
       if (editorRef.current) {
         editorRef.current.innerHTML = html;
@@ -245,7 +203,6 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
       }
     },
     reset: () => {
-      clearSelectedImage();
       setSelectedLink(null);
       if (editorRef.current) {
         editorRef.current.innerHTML = initialHtml;
@@ -361,56 +318,6 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
     updateElementPath();
   };
 
-  const applyImageWidth = (percent) => {
-    const clamped = Math.min(100, Math.max(10, Number(percent)));
-    setImgWidthPercent(clamped);
-    if (selectedImg) {
-      selectedImg.style.width = `${clamped}%`;
-      selectedImg.style.maxWidth = '100%';
-      selectedImg.style.height = 'auto';
-      selectedImg.style.display = 'inline-block';
-    }
-  };
-
-  const deleteSelectedImage = () => {
-    if (!selectedImg) return;
-    selectedImg.remove();
-    setSelectedImg(null);
-    showNotice('Imagen eliminada.');
-    updateElementPath();
-  };
-
-  const insertImageAtCursor = (src, alt = 'Imagen adjunta') => {
-    if (!editorRef.current) return;
-    editorRef.current.focus();
-    restoreSelection();
-
-    const imgHtml = `<img src="${src}" alt="${alt}" style="width: 50%; max-width: 100%; height: auto; border-radius: 8px; display: inline-block;" />`;
-    document.execCommand('insertHTML', false, imgHtml);
-    updateElementPath();
-  };
-
-  const handleFileChange = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    if (!file.type.startsWith('image/')) {
-      showNotice('Selecciona un archivo de imagen válido.');
-      e.target.value = '';
-      return;
-    }
-
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        insertImageAtCursor(reader.result, file.name);
-        showNotice('Imagen insertada.');
-      }
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
-  };
-
   const handleCopy = async () => {
     if (!editorRef.current) return;
     editorRef.current.focus();
@@ -461,25 +368,6 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
     restoreSelection();
 
     try {
-      if (navigator.clipboard?.read) {
-        const items = await navigator.clipboard.read();
-        for (const item of items) {
-          const imageType = item.types.find((t) => t.startsWith('image/'));
-          if (imageType) {
-            const blob = await item.getType(imageType);
-            const reader = new FileReader();
-            reader.onload = () => {
-              if (typeof reader.result === 'string') {
-                insertImageAtCursor(reader.result, 'Imagen pegada');
-                showNotice('Imagen pegada.');
-              }
-            };
-            reader.readAsDataURL(blob);
-            return;
-          }
-        }
-      }
-
       if (navigator.clipboard?.readText) {
         const text = await navigator.clipboard.readText();
         if (text) {
@@ -502,6 +390,8 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
   const sanitizeWordHtmlPreservingColors = (rawHtml) => {
     const parser = new DOMParser();
     const doc = parser.parseFromString(rawHtml, 'text/html');
+
+    doc.body.querySelectorAll('img').forEach((imgEl) => imgEl.remove());
 
     const fontSizeMap = {
       '1': '10px',
@@ -544,6 +434,7 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
       const fontStyleVal = extractProp(/(?:^|;)\s*font-style\s*:\s*([^;]+)/i);
       const textDecorationVal = extractProp(/(?:^|;)\s*text-decoration\s*:\s*([^;]+)/i);
       const textAlignVal = extractProp(/(?:^|;)\s*text-align\s*:\s*([^;]+)/i);
+      const listStyleTypeVal = extractProp(/(?:^|;)\s*list-style-type\s*:\s*([^;]+)/i);
 
       const preservedStyles = [];
 
@@ -568,9 +459,8 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
       if (textAlignVal) {
         preservedStyles.push(`text-align: ${textAlignVal}`);
       }
-
-      if (el.tagName === 'IMG') {
-        preservedStyles.push('max-width: 100%', 'height: auto', 'border-radius: 8px');
+      if (listStyleTypeVal) {
+        preservedStyles.push(`list-style-type: ${listStyleTypeVal}`);
       }
 
       if (el.tagName === 'A') {
@@ -586,7 +476,7 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
 
       if (preservedStyles.length > 0) {
         el.setAttribute('style', preservedStyles.join('; '));
-      } else if (el.tagName !== 'IMG') {
+      } else {
         el.removeAttribute('style');
       }
     });
@@ -604,17 +494,7 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
         const item = items[i];
         if (item.type && item.type.startsWith('image/')) {
           e.preventDefault();
-          const file = item.getAsFile();
-          if (file) {
-            const reader = new FileReader();
-            reader.onload = () => {
-              if (typeof reader.result === 'string') {
-                insertImageAtCursor(reader.result, file.name || 'Imagen pegada');
-                showNotice('Imagen pegada.');
-              }
-            };
-            reader.readAsDataURL(file);
-          }
+          showNotice('No se admiten imágenes en este campo.');
           return;
         }
       }
@@ -639,23 +519,11 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
     const imageFile = Array.from(files).find((f) => f.type.startsWith('image/'));
     if (imageFile) {
       e.preventDefault();
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === 'string') {
-          insertImageAtCursor(reader.result, imageFile.name);
-          showNotice('Imagen agregada.');
-        }
-      };
-      reader.readAsDataURL(imageFile);
+      showNotice('No se admiten imágenes en este campo.');
     }
   };
 
-  const handleEditorClick = (e) => {
-    if (e.target && e.target.tagName === 'IMG') {
-      selectImageElement(e.target);
-    } else {
-      clearSelectedImage();
-    }
+  const handleEditorClick = () => {
     updateElementPath();
   };
 
@@ -763,6 +631,26 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
             </button>
           </div>
 
+          {/* Viñetas y listas numeradas */}
+          <div className="flex items-center gap-0.5 pr-2 border-r border-gray-200">
+            <button
+              type="button"
+              onClick={() => execCmd('insertUnorderedList')}
+              className="p-1.5 hover:bg-gray-100 rounded-lg transition cursor-pointer"
+              title="Lista con viñetas"
+            >
+              <List size={15} />
+            </button>
+            <button
+              type="button"
+              onClick={() => execCmd('insertOrderedList')}
+              className="p-1.5 hover:bg-gray-100 rounded-lg transition cursor-pointer"
+              title="Lista numerada"
+            >
+              <ListOrdered size={15} />
+            </button>
+          </div>
+
           <div className="flex items-center gap-1 pr-2 border-r border-gray-200">
             <button
               type="button"
@@ -866,7 +754,7 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
             </button>
           </div>
 
-          {/* Hipervínculo e Imagen */}
+          {/* Hipervínculo */}
           <div className="flex items-center gap-1.5">
             <button
               type="button"
@@ -893,26 +781,6 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
                 <span>Quitar enlace</span>
               </button>
             )}
-
-            <button
-              type="button"
-              onClick={() => {
-                saveSelection();
-                fileInputRef.current?.click();
-              }}
-              className="flex items-center gap-1 px-2.5 py-1.5 bg-gray-50 hover:bg-gray-100 border border-gray-200 rounded-lg text-xs font-medium text-gray-700 transition cursor-pointer"
-              title="Insertar imagen"
-            >
-              <ImagePlus size={15} />
-              <span>Imagen</span>
-            </button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*"
-              onChange={handleFileChange}
-              className="hidden"
-            />
           </div>
         </div>
 
@@ -1000,50 +868,6 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
           </div>
         )}
 
-        {selectedImg && (
-          <div className="bg-[#691C32]/5 px-3 py-2 border-b border-[#691C32]/20 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-semibold text-[#691C32]">Ajustar imagen:</span>
-              {[25, 50, 75, 100].map((pct) => (
-                <button
-                  key={pct}
-                  type="button"
-                  onClick={() => applyImageWidth(pct)}
-                  className={`px-2 py-0.5 rounded-md border text-[11px] font-medium transition cursor-pointer ${
-                    imgWidthPercent === pct
-                      ? 'bg-[#691C32] text-white border-[#691C32]'
-                      : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-100'
-                  }`}
-                >
-                  {pct}%
-                </button>
-              ))}
-              <div className="flex items-center gap-1.5 ml-1">
-                <input
-                  type="range"
-                  min={10}
-                  max={100}
-                  value={imgWidthPercent}
-                  onChange={(e) => applyImageWidth(e.target.value)}
-                  className="w-24 accent-[#691C32] cursor-pointer"
-                  aria-label="Porcentaje de ancho de imagen"
-                />
-                <span className="text-[11px] font-mono text-gray-600 w-9">{imgWidthPercent}%</span>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={deleteSelectedImage}
-              className="flex items-center gap-1 px-2 py-1 rounded-md text-red-700 hover:bg-red-50 text-[11px] font-medium transition cursor-pointer"
-              title="Eliminar imagen"
-            >
-              <Trash2 size={13} />
-              <span>Quitar</span>
-            </button>
-          </div>
-        )}
-
         <div
           ref={editorRef}
           contentEditable={true}
@@ -1053,7 +877,7 @@ const EditorDescripcion = forwardRef(function EditorDescripcion(
           onPaste={handlePasteEvent}
           onDrop={handleDropEvent}
           onDragOver={(e) => e.preventDefault()}
-          className="w-full p-4 min-h-[140px] text-gray-800 focus:outline-none bg-white overflow-y-auto"
+          className="w-full p-4 min-h-[140px] text-gray-800 focus:outline-none bg-white overflow-y-auto [&_ul]:list-disc [&_ul]:pl-6 [&_ul]:my-1.5 [&_ol]:list-decimal [&_ol]:pl-6 [&_ol]:my-1.5 [&_li]:my-0.5"
           style={{ maxHeight: '220px', fontSize: '14px' }}
         />
 
