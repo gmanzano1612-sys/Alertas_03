@@ -11,7 +11,7 @@ function Modulo01({ token, onBack }) {
   // Cargar alertas desde Django REST Framework
   const fetchAlertas = async () => {
     try {
-      const response = await axios.get('http://127.0.0.1:8000/api/alertas/', {
+      const response = await axios.get('/api/alertas/', {
         headers: { Authorization: `Token ${token}` },
       });
       setAlertas(response.data);
@@ -30,7 +30,7 @@ function Modulo01({ token, onBack }) {
     setLoading(true);
     try {
       await axios.post(
-        'http://127.0.0.1:8000/api/alertas/',
+        '/api/alertas/',
         { titulo, descripcion, nivel, activo: true },
         { headers: { Authorization: `Token ${token}` } }
       );

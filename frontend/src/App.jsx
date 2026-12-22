@@ -108,7 +108,7 @@ function App() {
   useEffect(() => {
     if (token) {
       axios
-        .get('http://127.0.0.1:8000/api/dashboard/', {
+        .get('/api/dashboard/', {
           headers: { Authorization: `Token ${token}` }
         })
         .then((response) => {
