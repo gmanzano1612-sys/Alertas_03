@@ -223,3 +223,6 @@ export const formatearTamanoArchivo = (bytes = 0) => {
   if (kb < 1024) return `${kb.toFixed(1)} KB`;
   return `${(kb / 1024).toFixed(2)} MB`;
 };
+
+export const obtenerPrefijoCarpeta = (carpeta) =>
+  normalizarCarpetaDestino(carpeta) === CARPETAS_ARCHIVOS.anexos ? 'an' : 'ad';

@@ -131,7 +131,10 @@ export default function CargadorArchivos({
     formData.append('metadatos', JSON.stringify(metadatos));
 
     const resp = await fetch(uploadUrl, { method: 'POST', body: formData });
-    if (!resp.ok) throw new Error(`Error ${resp.status} al guardar archivos en el servidor.`);
+    if (!resp.ok) {
+      const errData = await resp.json().catch(() => ({}));
+      throw new Error(errData?.detail || `Error ${resp.status} al guardar archivos en el servidor.`);
+    }
 
     const data = await resp.json().catch(() => ({}));
     const guardados = Array.isArray(data?.archivos) ? data.archivos : [];
@@ -141,6 +144,9 @@ export default function CargadorArchivos({
       const carpeta = normalizarCarpetaDestino(rem.carpetaDestino || item.carpetaDestino);
       return {
         ...item,
+        nombre: rem.nombre || item.nombre, // Nombre final con hash salado (an_01_alerta_...)
+        nombreOriginal: rem.nombreOriginal || item.nombre, // Nombre original que subió el usuario
+        sha256Contenido: rem.sha256Contenido || null,
         carpetaDestino: carpeta,
         rutaRelativa: rem.rutaRelativa || item.rutaRelativa || null,
         rutaServidor: rem.rutaServidor || item.rutaServidor,

@@ -11,7 +11,8 @@ import {
   MapPin,
   Paperclip,
   ExternalLink,
-  Sparkles
+  Sparkles,
+  Download
 } from 'lucide-react';
 import EditorDescripcion from './EditorDescripcion';
 import Atl_nueva_alerta from './Atl_nueva_alerta';
@@ -67,6 +68,74 @@ const textoPlantillaAHtml = (texto = '') => {
     .split(/\n{2,}|\r\n\r\n/)
     .map((bloque) => `<p>${bloque.replace(/\n/g, '<br />')}</p>`)
     .join('');
+};
+
+const resolverBaseApiArchivos = () => {
+  const raw =
+    (typeof import.meta !== 'undefined' && import.meta.env?.VITE_ARCHIVOS_UPLOAD_URL) ||
+    (typeof window !== 'undefined' && window.__ALERTA_UPLOAD_URL__) ||
+    ARCHIVOS_UPLOAD_ENDPOINT ||
+    '';
+
+  if (typeof raw === 'string' && /^https?:\/\//i.test(raw)) {
+    return raw.replace(/\/api\/alertas\/archivos\/?$/i, '');
+  }
+  return typeof window !== 'undefined' ? window.location.origin : '';
+};
+
+const resolverUrlPublicaArchivo = (archivo, alertaId) => {
+  if (!archivo || typeof archivo !== 'object') return null;
+
+  const candidata =
+    archivo.urlPublica ||
+    archivo.url ||
+    archivo.fileUrl ||
+    archivo.fullUrl ||
+    null;
+
+  if (candidata) {
+    if (/^(https?:\/\/|blob:|data:)/i.test(candidata)) return candidata;
+    const base = resolverBaseApiArchivos();
+    const ruta = candidata.startsWith('/') ? candidata : `/${candidata}`;
+    return `${base}${ruta}`;
+  }
+
+  const carpeta = normalizarCarpetaDestino(
+    archivo.carpetaDestino || CARPETAS_ARCHIVOS.anexos
+  );
+  const rel =
+    archivo.rutaRelativa ||
+    (archivo.nombre
+      ? `${carpeta}/alerta_${String(alertaId || 'sin_id')}/${archivo.nombre}`
+      : null);
+
+  if (!rel) return null;
+  const base = resolverBaseApiArchivos();
+  return `${base}/archivos/${String(rel).replace(/^\/+/, '')}`;
+};
+
+const normalizarArchivoAlerta = (archivo, alertaId) => {
+  const carpeta = normalizarCarpetaDestino(
+    archivo?.carpetaDestino || CARPETAS_ARCHIVOS.anexos
+  );
+  const nombreFinal = archivo?.nombre || archivo?.name || 'archivo';
+  const nombreOriginal = archivo?.nombreOriginal || nombreFinal;
+  const urlResuelta = resolverUrlPublicaArchivo(archivo, alertaId);
+
+  return {
+    ...archivo,
+    nombre: nombreFinal,
+    nombreOriginal,
+    carpetaDestino: carpeta,
+    rutaRelativa:
+      archivo?.rutaRelativa ||
+      `${carpeta}/alerta_${String(alertaId || 'sin_id')}/${nombreFinal}`,
+    rutaServidor:
+      archivo?.rutaServidor ||
+      construirRutaDestinoServidor(carpeta, alertaId, nombreFinal),
+    urlPublica: urlResuelta,
+    url: urlResuelta
+  };
 };
 
 const obtenerParametroIdUrl = () => {
@@ -127,7 +196,7 @@ const construirEstadoDetalle = (fuente) => {
   }
 
   const ref = fuente.catalogo_referencia || {};
-  const idValor = fuente.id ?? fuente.id_alerta ?? fuente.num ?? DATOS_ESTATICOS.id;
+  const idValor = String(fuente.id ?? fuente.id_alerta ?? fuente.num ?? DATOS_ESTATICOS.id);
   const fechaRaw =
     fuente.fechaAlta ?? fuente.fecAlta ?? fuente.fecha_registro ?? DATOS_ESTATICOS.fechaAlta;
   const fechaFormateada =
@@ -138,7 +207,7 @@ const construirEstadoDetalle = (fuente) => {
   return {
     ...DATOS_ESTATICOS,
     ...fuente,
-    id: String(idValor),
+    id: idValor,
     direccion_id: String(
       fuente.direccion_id ?? fuente.id_direccion ?? DATOS_ESTATICOS.direccion_id ?? ''
     ),
@@ -207,7 +276,9 @@ const construirEstadoDetalle = (fuente) => {
       DATOS_ESTATICOS.justificacionHtml,
     instruccionesHtml:
       fuente.instruccionesHtml ?? DATOS_ESTATICOS.instruccionesHtml,
-    archivos: Array.isArray(fuente.archivos) ? fuente.archivos : []
+    archivos: Array.isArray(fuente.archivos)
+      ? fuente.archivos.map((arch) => normalizarArchivoAlerta(arch, idValor))
+      : []
   };
 };
 
@@ -662,18 +733,7 @@ function Alt_Detalle_alerta({
       dependencia:
         refGuardado.dependencia ?? datosGuardados.dependencia ?? datos.dependencia,
       archivos: Array.isArray(datosGuardados.archivos)
-        ? datosGuardados.archivos.map((arch) => {
-            const carpeta = normalizarCarpetaDestino(
-              arch.carpetaDestino || CARPETAS_ARCHIVOS.anexos
-            );
-            return {
-              ...arch,
-              carpetaDestino: carpeta,
-              rutaServidor:
-                arch.rutaServidor ||
-                construirRutaDestinoServidor(carpeta, datos.id, arch.nombre)
-            };
-          })
+        ? datosGuardados.archivos.map((arch) => normalizarArchivoAlerta(arch, datos.id))
         : datos.archivos
     };
 
@@ -684,9 +744,10 @@ function Alt_Detalle_alerta({
   const handleArchivosSubidos = (loteFinal) => {
     if (!Array.isArray(loteFinal) || loteFinal.length === 0) return;
     setDatos((prev) => {
+      const normalizados = loteFinal.map((arch) => normalizarArchivoAlerta(arch, prev.id));
       const actualizado = {
         ...prev,
-        archivos: [...(prev.archivos || []), ...loteFinal]
+        archivos: [...(prev.archivos || []), ...normalizados]
       };
       notificarCambio(actualizado);
       return actualizado;
@@ -729,6 +790,11 @@ function Alt_Detalle_alerta({
     setDatos(actualizado);
     notificarCambio(actualizado);
   };
+
+  const archivosNormalizados = useMemo(
+    () => (datos.archivos || []).map((arch) => normalizarArchivoAlerta(arch, datos.id)),
+    [datos.archivos, datos.id]
+  );
 
   return (
     <div className="w-full max-w-none space-y-5 pb-16 text-gray-900">
@@ -1187,9 +1253,62 @@ function Alt_Detalle_alerta({
             onUrlsGeneradas={(url) => urlsGeneradasRef.current.add(url)}
             onArchivosSubidos={handleArchivosSubidos}
           />
+{/*
+          {archivosNormalizados.length > 0 && (
+            <div className="rounded-xl border border-gray-200/90 bg-slate-50/70 p-3.5 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-gray-800">
+                  Acceso directo a archivos cargados ({archivosNormalizados.length})
+                </span>
+                <span className="text-[11px] text-gray-500">
+                  Mostrado: original · Servidor: hash salado
+                </span>
+              </div>
+
+              <div className="divide-y divide-gray-200/70 rounded-lg border border-gray-200 bg-white">
+                {archivosNormalizados.map((item, idx) => (
+                  <div
+                    key={item.id || `${item.nombre}-${idx}`}
+                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-semibold text-gray-900 truncate">
+                        {item.nombreOriginal}
+                      </p>
+                      <p className="text-[10px] font-mono text-gray-500 truncate">
+                        {item.carpetaDestino} · {item.nombre}
+                      </p>
+                    </div>
+
+                    {item.urlPublica && (
+                      <div className="flex items-center gap-2 shrink-0">
+                        <a
+                          href={item.urlPublica}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 rounded-lg border border-gray-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-gray-800 hover:bg-slate-50 transition"
+                        >
+                          <ExternalLink className="h-3 w-3 text-[#691C32]" />
+                          <span>Abrir</span>
+                        </a>
+                        <a
+                          href={item.urlPublica}
+                          download={item.nombre}
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#691C32] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#521527] transition"
+                        >
+                          <Download className="h-3 w-3" />
+                          <span>Descargar</span>
+                        </a>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}*/}
 
           <VisorDocumentos
-            archivos={datos.archivos || []}
+            archivos={archivosNormalizados}
             entidadId={datos.id}
             resetKey={resetArchivosKey}
             onEliminarArchivo={eliminarArchivoAdjunto}
